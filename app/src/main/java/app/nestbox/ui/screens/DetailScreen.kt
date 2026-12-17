@@ -59,9 +59,8 @@ import app.nestbox.ui.theme.ui
 private data class SysToggle(val key: String, val icon: ImageVector, val label: String, val sub: String, val on: (VmConfig) -> Boolean)
 
 private val sysToggles = listOf(
-    SysToggle("root", NbIcons.Root, "Root (Magisk)", "Root inside this machine only") { it.root },
-    SysToggle("xposed", NbIcons.Extension, "LSPosed", "Load Xposed modules in the guest") { it.xposed },
-    SysToggle("gms", NbIcons.Shop, "Google services", "Play Store and Play Services") { it.gms },
+    SysToggle("root", NbIcons.Root, "Root (su)", "su inside this machine only · phone stays unrooted") { it.root },
+    SysToggle("gms", NbIcons.Shop, "Google services", "Play Store and Play Services · off disables them") { it.gms },
     SysToggle("keepAlive", NbIcons.ScreenOff, "Run with screen off", "For AFK games · uses more battery") { it.keepAlive },
 )
 
@@ -76,6 +75,8 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
     val st = vm.status(v)
     val p = Catalog.preset(v.preset)
     var confirmDelete by remember { mutableStateOf(false) }
+    /** "preset" or "display" while its picker is open. */
+    var picking by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf(false) }
 
     Column(
@@ -141,7 +142,10 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
                     Triple(NbIcons.Thermostat, "Thermal guard", "Throttle at 42°C"),
                 )
             ) { (icon, k, value) ->
-                InfoRow(icon, k, titleWeight = 400) { Text(value, style = mono(Nb.T12, 400, Nb.Text2)) }
+                val pick = when (k) { "Preset" -> "preset"; "Display" -> "display"; else -> null }
+                InfoRow(icon, k, titleWeight = 400, onClick = pick?.let { { picking = it } }) {
+                    Text(value, style = mono(Nb.T12, 400, if (pick != null) Nb.Accent else Nb.Text2))
+                }
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -179,6 +183,34 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
                     m.icon, m.k, m.sub, titleColor = c, iconTint = c, titleWeight = 400, padV = 14.dp,
                     onClick = { if (m.k == "Delete machine") confirmDelete = true else vm.showToast(m.toast) },
                 )
+            }
+        }
+    }
+
+    picking?.let { what ->
+        val options = if (what == "preset") Catalog.presets.map { Triple(it.id, it.name, it.sub) }
+        else Catalog.resolutions.map { Triple(it, it, if (it == "720×1600") "Fastest" else "") }
+        val current = if (what == "preset") v.preset else v.res
+        Dialog(onDismissRequest = { picking = null }) {
+            Column(
+                Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(Nb.R24)).background(Nb.Bg).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(if (what == "preset") "Preset" else "Display", style = ui(Nb.T16, 600))
+                if (st == VmStatus.Running || st == VmStatus.Booting) {
+                    Text("Applies the next time this machine starts.", style = ui(Nb.T13, 400, Nb.Text2))
+                }
+                CardRows(options) { (id, name, sub) ->
+                    InfoRow(
+                        if (what == "preset") NbIcons.preset(id) else NbIcons.AspectRatio, name, sub.ifBlank { null },
+                        titleWeight = if (id == current) 600 else 400,
+                        titleColor = if (id == current) Nb.Accent else Nb.Text,
+                        onClick = {
+                            if (what == "preset") vm.setPreset(v.id, id) else vm.setResolution(v.id, id)
+                            picking = null
+                        },
+                    )
+                }
             }
         }
     }

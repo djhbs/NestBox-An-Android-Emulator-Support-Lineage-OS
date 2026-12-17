@@ -54,9 +54,8 @@ private val titles = listOf("Choose a system", "Performance", "Features", "Revie
 private data class WizToggle(val label: String, val sub: String, val on: (WizardDraft) -> Boolean, val flip: (WizardDraft) -> WizardDraft)
 
 private val wizToggles = listOf(
-    WizToggle("Root (Magisk)", "su inside the machine · phone stays unrooted", { it.root }, { it.copy(root = !it.root) }),
-    WizToggle("LSPosed", "Xposed modules for the guest apps", { it.xposed }, { it.copy(xposed = !it.xposed) }),
-    WizToggle("Google services", "Adds about 400 MB", { it.gms }, { it.copy(gms = !it.gms) }),
+    WizToggle("Root (su)", "su inside the machine · phone stays unrooted", { it.root }, { it.copy(root = !it.root) }),
+    WizToggle("Google services", "Play Store and Play Services · off disables them", { it.gms }, { it.copy(gms = !it.gms) }),
     WizToggle("Shared folder", "/sdcard/Nestbox ↔ /sdcard/Host", { it.shared }, { it.copy(shared = !it.shared) }),
     WizToggle("Run with screen off", "Keeps AFK apps alive", { it.keepAlive }, { it.copy(keepAlive = !it.keepAlive) }),
 )
@@ -166,7 +165,7 @@ fun WizardScreen(vm: AppViewModel, nav: NavHostController) {
                 else -> {
                     val rom = Catalog.rom(d.rom)
                     val p = Catalog.preset(d.preset)
-                    val extras = listOfNotNull("Root".takeIf { d.root }, "LSPosed".takeIf { d.xposed }, "GMS".takeIf { d.gms }, "Share".takeIf { d.shared })
+                    val extras = listOfNotNull("Root".takeIf { d.root }, "GMS".takeIf { d.gms }, "Share".takeIf { d.shared })
                     CardRows(
                         listOf(
                             "Name" to d.name, "System" to rom.name, "Preset" to p.name,

@@ -78,7 +78,6 @@ fun agoText(ms: Long?): String {
 
 fun chipsFor(v: VmConfig) = listOfNotNull(
     "ROOT".takeIf { v.root },
-    "LSPOSED".takeIf { v.xposed },
     "GMS".takeIf { v.gms },
     v.spoof.region.takeIf { it != "Off" },
     Catalog.preset(v.preset).name.uppercase(),

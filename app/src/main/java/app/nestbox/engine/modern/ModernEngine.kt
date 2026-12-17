@@ -205,6 +205,11 @@ class ModernEngine(
         for (cmd in cmds) {
             runCatching { h.request("exec", id, "8000", *cmd.toTypedArray(), timeoutMs = 10_000) }
         }
+        vm?.let { v ->
+            // Google services off: Play Services, its framework and the Play Store are disabled, not removed.
+            val verb = if (v.gms) "enable" else "disable-user --user 0"
+            runCatching { sh(GMS_PACKAGES.joinToString("; ") { "pm $verb $it" }, 30_000) }
+        }
         vm?.spoof?.let { p ->
             if (p.region != "Off") sh(Spoof.liveCommands(p).joinToString("; "), 20_000)
             startLocation(p)
@@ -485,5 +490,6 @@ class ModernEngine(
 
     companion object {
         val KEYS = intArrayOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_APP_SWITCH)
+        private val GMS_PACKAGES = listOf("com.google.android.gms", "com.google.android.gsf", "com.android.vending")
     }
 }

@@ -60,8 +60,9 @@ data class WizardDraft(
     val preset: String,
     val res: String = "1080×2400",
     val root: Boolean = true,
-    val xposed: Boolean = true,
-    val gms: Boolean = false,
+    val xposed: Boolean = false,
+    /** The Android 13 system has Google built in; off disables it in the guest after boot. */
+    val gms: Boolean = true,
     val keepAlive: Boolean = true,
     val shared: Boolean = true,
 )
@@ -347,6 +348,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (status(vm) == VmStatus.Running && key != "keepAlive") showToast("Applies on next restart")
     }
 
+    /** Preset (cores, memory cap, fps) and resolution are read when the machine starts. */
+    fun setPreset(id: String, preset: String) = changeHardware(id) { it.copy(preset = preset) }
+
+    fun setResolution(id: String, res: String) = changeHardware(id) { it.copy(res = res) }
+
+    private fun changeHardware(id: String, change: (VmConfig) -> VmConfig) {
+        val vm = repo.get(id) ?: return
+        val next = change(vm)
+        if (next == vm) return
+        repo.update(id) { change(it) }
+        val st = status(vm)
+        if (st == VmStatus.Running || st == VmStatus.Booting) showToast("Applies on next restart")
+    }
+
     fun takeSnapshot(id: String) {
         val vm = repo.get(id) ?: return
         val time = SimpleDateFormat("HH:mm", Locale.US).format(Date())
@@ -385,7 +400,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val vm = VmConfig(
             id = repo.newId(), name = d.name.ifBlank { "Machine" }, engine = d.engine, romId = d.rom,
             importUri = d.importUri, preset = d.preset, res = d.res,
-            root = d.root, xposed = d.xposed, gms = d.gms || Catalog.rom(d.rom).gms, keepAlive = d.keepAlive, shared = d.shared,
+            root = d.root, xposed = d.xposed, gms = d.gms, keepAlive = d.keepAlive, shared = d.shared,
         )
         repo.add(vm)
         start(vm.id)
