@@ -13,6 +13,24 @@
         "sha256": "2c5fed8e18a9c8b5857c12bc4f0b564a7501df1ba02163c7cd052bbe6a48cc57",
         "mirror": "a13gapps-system.vrom"
       }
+    },
+    {
+      "id": "a16gapps",
+      "engine": "modern",
+      "name": "Android 16 + Google",
+      "sdk": 36,
+      "kind": "waydroid-zips",
+      "note": "WayDroid-ATV build (github.com/WayDroid-ATV/waydroid-builds). The author asks not to mirror it, so there is no NestBox copy.",
+      "system": {
+        "url": "https://sourceforge.net/projects/waydroid-atv/files/images/system/waydroid_arm64/lineage-23.2-20260313-GAPPS-waydroid_arm64-system.zip/download",
+        "bytes": 1236307076,
+        "sha256": "d1a408e13f90b4d7c1ca952c542144ee89180c8e2e3ad0fad4a5dc6e2fd19b17"
+      },
+      "vendor": {
+        "url": "https://sourceforge.net/projects/waydroid-atv/files/images/vendor/waydroid_arm64/lineage-23.2-20260313-MAINLINE-waydroid_arm64-vendor.zip/download",
+        "bytes": 154046093,
+        "sha256": "8b942dffd8531ccdeccedd64b5dafa6e11074ac44b428b5afcf0aa02d9d11822"
+      }
     }
   ]
 }

@@ -10,6 +10,10 @@ object Catalog {
     /** Where a ROM comes from: a direct file, or the user's own file. */
     sealed interface Source {
         data class File(val url: String, val sha256: String, val bytes: Long) : Source
+        /** Waydroid's own release layout: a system zip and a vendor zip, each holding one .img. */
+        data class Waydroid(val system: File, val vendor: File) : Source {
+            val bytes get() = system.bytes + vendor.bytes
+        }
         data object Import : Source
     }
 
@@ -43,16 +47,30 @@ object Catalog {
             ),
             gms = true,
         ),
+        Rom(
+            "a16gapps", MODERN, "Android 16 + Google", "EXPERIMENTAL", "16 GApps",
+            "LineageOS 23.2 · WayDroid-ATV build · 1.4 GB download", "1.4 GB",
+            // github.com/WayDroid-ATV/waydroid-builds: the author asks not to mirror, so no NestBox copy.
+            Source.Waydroid(
+                Source.File("$A16/system/waydroid_arm64/lineage-23.2-20260313-GAPPS-waydroid_arm64-system.zip/download", "d1a408e13f90b4d7c1ca952c542144ee89180c8e2e3ad0fad4a5dc6e2fd19b17", 1_236_307_076),
+                Source.File("$A16/vendor/waydroid_arm64/lineage-23.2-20260313-MAINLINE-waydroid_arm64-vendor.zip/download", "8b942dffd8531ccdeccedd64b5dafa6e11074ac44b428b5afcf0aa02d9d11822", 154_046_093),
+            ),
+            gms = true, sdk = 36,
+        ),
         Rom("a13imp", MODERN, "Import ROM", "FILE", "13 Custom", ".vrom file for Wayondroid", "local file", Source.Import),
     )
+
+    private const val A16 = "https://sourceforge.net/projects/waydroid-atv/files/images"
 
     val presets = listOf(
         Preset("battery", "Battery", 2, 2, 30, "2 cores · 2 GB cap · 30 fps · pauses when hidden"),
         Preset("balanced", "Balanced", 4, 3, 60, "4 cores · 3 GB cap · 60 fps"),
         Preset("perf", "Performance", 6, 4, 90, "6 cores · 4 GB cap · 90 fps · runs warmer"),
+        Preset("max", "Max", 8, 6, 120, "8 cores · 6 GB cap · up to 120 fps · for 12 GB+ phones, runs hot"),
     )
 
-    val resolutions = listOf("720×1600", "1080×2400", "900×2000")
+    /** 720p first: every frame is copied out of the guest, and 1080p is 2.25 times the pixels. */
+    val resolutions = listOf("720×1600", "900×2000", "1080×2400")
 
     val places = listOf(
         Place("Real location", "device GPS", null, null),

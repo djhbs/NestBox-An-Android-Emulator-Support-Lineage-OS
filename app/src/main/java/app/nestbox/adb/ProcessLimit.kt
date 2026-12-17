@@ -26,8 +26,10 @@ sealed interface PairState {
  * phone's own Wireless debugging (like LADB, no PC) and runs the command itself.
  */
 object ProcessLimit {
-    const val COMMAND =
-        "settings put global settings_enable_monitor_phantom_procs false; " +
+    /** Also puts [pkg] in Android's Performance game mode (Android 12+), which only the shell may set. */
+    fun command(pkg: String) =
+        "cmd game mode performance $pkg >/dev/null 2>&1; " +
+            "settings put global settings_enable_monitor_phantom_procs false; " +
             "device_config put activity_manager max_phantom_processes 2147483647; " +
             "settings get global settings_enable_monitor_phantom_procs"
 
@@ -89,7 +91,7 @@ object ProcessLimit {
             if (!adb.isConnected && !adb.connectTls(context, 15_000)) error("Could not connect. Keep Wireless debugging on and try again.")
 
             _state.value = PairState.Working("Turning off the limit")
-            val out = shell(adb, COMMAND)
+            val out = shell(adb, command(context.packageName))
             when {
                 out.contains("denial", true) || out.contains("SecurityException") -> error(
                     "HyperOS blocked the change. Turn on \"USB debugging (Security settings)\" in Developer options, then try again."

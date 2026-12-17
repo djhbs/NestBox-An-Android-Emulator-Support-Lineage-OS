@@ -1,6 +1,7 @@
 package app.nestbox.settings
 
 import android.content.Context
+import app.nestbox.host.HostInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,15 +42,21 @@ data class AppSettings(
     /** Copies guest logs and crash reports to /sdcard/Nestbox/logs when a boot fails. */
     val saveBootLogs: Boolean = true,
     /** Android Go settings, smaller app heaps and fewer cached apps in Modern guests. */
-    val lowMemory: Boolean = true,
+    val lowMemory: Boolean = false,
+    /** Low memory mode follows the phone's RAM (on below 8 GB) until the user switches it. */
+    val lowMemoryAuto: Boolean = true,
 )
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    /** Phones below 8 GB get low memory mode while it is on auto. */
+    val lowRamPhone: Boolean = HostInfo(context).ramGb < 8
+
     private val _settings = MutableStateFlow(
-        prefs.getString("app", null)?.let { runCatching { json.decodeFromString(AppSettings.serializer(), it) }.getOrNull() }
-            ?: AppSettings()
+        (prefs.getString("app", null)?.let { runCatching { json.decodeFromString(AppSettings.serializer(), it) }.getOrNull() }
+            ?: AppSettings()).let { if (it.lowMemoryAuto) it.copy(lowMemory = lowRamPhone) else it }
     )
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
@@ -90,6 +97,6 @@ class SetupStore(context: Context) {
     }
 
     companion object {
-        val KEYS = listOf("autostart", "battery", "recents", "popup", "processes")
+        val KEYS = listOf("autostart", "battery", "recents", "popup", "processes", "gameturbo")
     }
 }

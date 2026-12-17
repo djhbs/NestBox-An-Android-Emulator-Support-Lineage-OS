@@ -49,6 +49,14 @@ object XiaomiIntents {
         Intent(Settings.ACTION_DEVICE_INFO_SETTINGS), // developer options are off: tap OS version 7 times
     )
 
+    /** Security › Game Turbo, where apps are added to the game list (HyperOS keeps the list itself). */
+    fun gameTurbo(context: Context) = launch(
+        context,
+        Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.gamebooster.ui.GameBoosterMainActivity")),
+        Intent("com.miui.gamebooster.action.ACCESS_MAINACTIVITY"),
+        Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.securityscan.MainActivity")),
+    )
+
     fun appDetails(context: Context) = launch(context)
 
     /** Tries each intent in order, then the app details screen. Returns false only if nothing opened. */

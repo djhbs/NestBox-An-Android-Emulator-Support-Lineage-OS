@@ -5,6 +5,7 @@ import android.net.Uri
 import app.nestbox.vm.Catalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -35,8 +36,9 @@ class RomStore(private val context: Context) {
                 is Catalog.Source.File -> {
                     // Copied to the phone by USB: read it where it is instead of downloading
                     findLocal(src.bytes, src.sha256, progress)?.let { return@withContext it }
-                    download(src, out, progress)
+                    download(src, out, "Downloading system", progress)
                 }
+                is Catalog.Source.Waydroid -> throw IOException("Waydroid ROMs are fetched with ensureWaydroid")
                 Catalog.Source.Import -> copyImport(importUri ?: throw IOException("No ROM file was chosen"), out, progress)
             }
             out
@@ -65,15 +67,34 @@ class RomStore(private val context: Context) {
         if (rom.source == Catalog.Source.Import) fileFor(rom, vmId).delete()
     }
 
-    private suspend fun download(src: Catalog.Source.File, out: File, progress: (Float, String) -> Unit) {
+    /** Both zips of a Waydroid ROM (system, vendor), kept for every machine that uses them. */
+    suspend fun ensureWaydroid(rom: Catalog.Rom, progress: (Float, String) -> Unit): Pair<File, File> =
+        withContext(Dispatchers.IO) {
+            val src = rom.source as Catalog.Source.Waydroid
+            val share = src.system.bytes.toFloat() / src.bytes
+            val system = ensureFile(src.system, File(dir, "${rom.id}-system.zip"), "Downloading system") { p, t -> progress(p * share, t) }
+            val vendor = ensureFile(src.vendor, File(dir, "${rom.id}-vendor.zip"), "Downloading vendor") { p, t -> progress(share + p * (1 - share), t) }
+            system to vendor
+        }
+
+    private suspend fun ensureFile(src: Catalog.Source.File, out: File, label: String, progress: (Float, String) -> Unit): File {
+        if (out.isFile && out.length() == src.bytes) return out
+        findLocal(src.bytes, src.sha256, progress)?.let { return it }
+        download(src, out, label, progress)
+        return out
+    }
+
+    private suspend fun download(src: Catalog.Source.File, out: File, label: String, progress: (Float, String) -> Unit) {
         val part = File(out.path + ".part")
-        val conn = open(src.url, part.length())
-        val resumed = conn.responseCode == HttpURLConnection.HTTP_PARTIAL
-        if (!resumed) part.delete()
-        val total = src.bytes
-        conn.inputStream.use { input ->
-            java.io.FileOutputStream(part, resumed).use { os ->
-                copy(input, os, part.length(), total, "Downloading system", progress)
+        if (src.bytes < PARALLEL_MIN || !parallelDownload(src, part, label, progress)) {
+            File(part.path + ".seg").delete()
+            val conn = open(src.url, part.length())
+            val resumed = conn.responseCode == HttpURLConnection.HTTP_PARTIAL
+            if (!resumed) part.delete()
+            conn.inputStream.use { input ->
+                java.io.FileOutputStream(part, resumed).use { os ->
+                    copy(input, os, part.length(), src.bytes, label, progress)
+                }
             }
         }
         progress(1f, "Checking download")
@@ -83,6 +104,88 @@ class RomStore(private val context: Context) {
             throw IOException("The download is damaged (checksum mismatch). Start the machine again to retry.")
         }
         if (!part.renameTo(out)) throw IOException("Could not save the system file")
+    }
+
+    /**
+     * Downloads [src] as [SEGMENTS] byte ranges at once: file hosts (SourceForge) cap each connection,
+     * so one stream can be 20 times slower than several. Each range's progress is kept in
+     * <part>.seg, so a stopped download resumes where every range left off. Returns false, with
+     * nothing written, when the server does not answer range requests.
+     */
+    private suspend fun parallelDownload(src: Catalog.Source.File, part: File, label: String, progress: (Float, String) -> Unit): Boolean {
+        val total = src.bytes
+        val segFile = File(part.path + ".seg")
+        val saved = runCatching {
+            segFile.readLines().filter { it.isNotBlank() }.map { l -> l.trim().split(' ').map { it.toLong() } }
+        }.getOrNull()?.takeIf { s -> s.isNotEmpty() && s.all { it.size == 3 } && part.length() == total }
+        val segs: List<LongArray> = saved?.map { longArrayOf(it[0], it[1], it[2]) } ?: run {
+            // Probe once: a server without ranges answers 200 with the whole file.
+            val probe = runCatching { open(src.url, 0, 0) }.getOrNull() ?: run {
+                if (segFile.exists()) part.delete()
+                return false
+            }
+            val ok = probe.responseCode == HttpURLConnection.HTTP_PARTIAL
+            probe.disconnect()
+            if (!ok) {
+                // A pre-sized file from an earlier parallel try cannot be resumed as one stream.
+                if (segFile.exists()) part.delete()
+                return false
+            }
+            java.io.RandomAccessFile(part, "rw").use { it.setLength(total) }
+            val size = (total + SEGMENTS - 1) / SEGMENTS
+            (0 until SEGMENTS).map { i -> longArrayOf(i * size, minOf(total, (i + 1) * size) - 1, 0L) }
+        }
+        val lock = Any()
+        fun save() = synchronized(lock) { segFile.writeText(segs.joinToString("\n") { "${it[0]} ${it[1]} ${it[2]}" }) }
+        save()
+        val done = java.util.concurrent.atomic.AtomicLong(segs.sumOf { it[2] })
+        var lastShown = 0L
+        kotlinx.coroutines.coroutineScope {
+            segs.map { seg ->
+                launch(Dispatchers.IO) {
+                    var attempt = 0
+                    while (seg[0] + seg[2] <= seg[1]) {
+                        try {
+                            val conn = open(src.url, seg[0] + seg[2], seg[1])
+                            if (conn.responseCode != HttpURLConnection.HTTP_PARTIAL) throw IOException("Download failed (no range support)")
+                            java.io.RandomAccessFile(part, "rw").use { raf ->
+                                raf.seek(seg[0] + seg[2])
+                                conn.inputStream.use { input ->
+                                    val buf = ByteArray(1 shl 16)
+                                    var sinceSave = 0L
+                                    while (seg[0] + seg[2] <= seg[1]) {
+                                        val n = input.read(buf, 0, minOf(buf.size.toLong(), seg[1] - seg[0] - seg[2] + 1).toInt())
+                                        if (n < 0) break
+                                        raf.write(buf, 0, n)
+                                        synchronized(lock) { seg[2] += n }
+                                        sinceSave += n
+                                        val d = done.addAndGet(n.toLong())
+                                        if (sinceSave > 8_000_000) {
+                                            sinceSave = 0
+                                            save()
+                                            coroutineContext.ensureActive()
+                                        }
+                                        synchronized(lock) {
+                                            if (d - lastShown > 4_000_000) {
+                                                lastShown = d
+                                                progress((d.toFloat() / total).coerceAtMost(0.99f), "$label · ${mb(d)} / ${mb(total)}")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            save()
+                        } catch (e: IOException) {
+                            save()
+                            if (++attempt >= 5) throw e
+                            kotlinx.coroutines.delay(2_000L * attempt)
+                        }
+                    }
+                }
+            }
+        }
+        segFile.delete()
+        return true
     }
 
     private suspend fun copyImport(uri: String, out: File, progress: (Float, String) -> Unit) {
@@ -114,31 +217,36 @@ class RomStore(private val context: Context) {
     }
 
     /** The original host first, then NestBox's GitHub copy (roms release) if there is one. */
-    private fun open(url: String, from: Long): HttpURLConnection = try {
-        connect(url, from)
+    private fun open(url: String, from: Long, to: Long = -1): HttpURLConnection = try {
+        connect(url, from, to)
     } catch (e: IOException) {
         val mirror = Catalog.mirrorOf(url) ?: throw e
         try {
-            connect(mirror, from)
+            connect(mirror, from, to)
         } catch (_: IOException) {
             throw e
         }
     }
 
-    private fun connect(url: String, from: Long): HttpURLConnection {
+    private fun connect(url: String, from: Long, to: Long = -1): HttpURLConnection {
         val c = URL(url).openConnection() as HttpURLConnection
         c.instanceFollowRedirects = true
         // SourceForge serves an HTML page instead of the file to browser-like clients.
         c.setRequestProperty("User-Agent", "curl/8.5.0")
         c.connectTimeout = 20_000
         c.readTimeout = 60_000
-        if (from > 0) c.setRequestProperty("Range", "bytes=$from-")
+        if (to >= 0) c.setRequestProperty("Range", "bytes=$from-$to")
+        else if (from > 0) c.setRequestProperty("Range", "bytes=$from-")
         val code = c.responseCode
         if (code !in 200..299) throw IOException("Download failed (HTTP $code)")
         return c
     }
 
     companion object {
+        private const val SEGMENTS = 6
+        /** Smaller files are not worth splitting. */
+        private const val PARALLEL_MIN = 32_000_000L
+
         fun mb(b: Long) = if (b >= 1_000_000_000) String.format(java.util.Locale.US, "%.2f GB", b / 1e9) else "${b / 1_000_000} MB"
 
         fun sha256(f: File): String {

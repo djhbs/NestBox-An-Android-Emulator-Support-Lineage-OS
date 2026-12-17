@@ -58,7 +58,7 @@ data class WizardDraft(
     val importName: String? = null,
     val name: String,
     val preset: String,
-    val res: String = "1080×2400",
+    val res: String = "720×1600",
     val root: Boolean = true,
     val xposed: Boolean = false,
     /** The Android 13 system has Google built in; off disables it in the guest after boot. */
@@ -245,6 +245,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             "recents" to (flags["recents"] == true),
             "popup" to c.popup(),
             "processes" to (flags["processes"] == true),
+            "gameturbo" to (flags["gameturbo"] == true),
         )
     }
 
@@ -257,6 +258,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             "battery" -> XiaomiIntents.battery(app)
             "popup" -> XiaomiIntents.popup(app)
+            "gameturbo" -> XiaomiIntents.gameTurbo(app)
         }
     }
 

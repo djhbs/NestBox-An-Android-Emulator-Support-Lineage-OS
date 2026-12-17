@@ -35,7 +35,32 @@ object GuestProps {
         listOf("device_config", "put", "activity_manager", "max_phantom_processes", "2147483647"),
     )
 
-    fun release(sdk: Int) = when (sdk) { 29 -> "10"; 30 -> "11"; 31, 32 -> "12"; else -> "13" }
+    /** Low memory mode off: device_config keeps values across boots, so the cached-app cap is dropped. */
+    val RUNTIME_COMMANDS_FULL = listOf(
+        listOf("device_config", "delete", "activity_manager", "max_cached_processes"),
+        listOf("device_config", "put", "activity_manager", "max_phantom_processes", "2147483647"),
+    )
+
+    /**
+     * Run once per machine after its first boot, so later changes in the guest stick:
+     * animations at half speed, apps a container has no use for disabled (not deleted, so
+     * Settings > Apps can enable them again), and one compile pass so apps stop starting
+     * interpreted. The compile job runs in the background for a few minutes.
+     */
+    const val TUNED_VERSION = "1"
+    val FIRST_BOOT_SHELL: String = (
+        listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
+            .map { "settings put global $it 0.5" } +
+            listOf(
+                "org.lineageos.updater", "org.lineageos.recorder", "org.lineageos.etar", "org.lineageos.eleven",
+                "org.lineageos.aperture", "com.android.egg", "com.android.traceur", "com.android.dreams.basic",
+                "com.android.dreams.phototable", "com.android.wallpaper.livepicker", "com.android.bips",
+                "com.android.bookmarkprovider", "com.android.emergency",
+            ).map { "pm disable-user --user 0 $it >/dev/null 2>&1" } +
+            "(sleep 120; cmd package bg-dexopt-job) </dev/null >/dev/null 2>&1 &"
+        ).joinToString("; ")
+
+    fun release(sdk: Int) = when (sdk) { 29 -> "10"; 30 -> "11"; 31, 32 -> "12"; 33 -> "13"; 34 -> "14"; 35 -> "15"; 36 -> "16"; else -> "17" }
 
     /**
      * The machine's overlay, applied before every boot (the first one included) by NestBox's build

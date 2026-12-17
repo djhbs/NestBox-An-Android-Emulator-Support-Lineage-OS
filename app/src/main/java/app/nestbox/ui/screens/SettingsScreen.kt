@@ -94,9 +94,11 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
             Item.Switch(NbIcons.Internet, "Guest internet access", "Give machines a private network behind the phone's connection", { it.guestInternet }) { it.copy(guestInternet = !it.guestInternet) },
             Item.Switch(
                 NbIcons.Memory, "Low memory mode",
-                "Android Go settings, smaller app heaps and fewer cached apps in Modern machines. Applies from the next start",
+                "Android Go settings, smaller app heaps and fewer cached apps in Modern machines. " +
+                    (if (s.lowMemoryAuto) "Automatic: ${if (s.lowMemory) "on" else "off"} for ${vm.host.ramGb} GB of RAM. " else "") +
+                    "Applies from the next start",
                 { it.lowMemory },
-            ) { it.copy(lowMemory = !it.lowMemory) },
+            ) { it.copy(lowMemory = !it.lowMemory, lowMemoryAuto = false) },
             Item.Switch(NbIcons.Bug, "Save boot logs", "Copy guest logs to /sdcard/Nestbox/logs when a machine fails to start", { it.saveBootLogs }) { it.copy(saveBootLogs = !it.saveBootLogs) },
             Item.Switch(NbIcons.Terminal, "Show technical info", "Kernel, ABI and engine details on machine cards", { it.technicalInfo }) { it.copy(technicalInfo = !it.technicalInfo) },
         ),

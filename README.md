@@ -39,15 +39,16 @@ NestBox runs full virtual Android machines inside a normal app, in the style of 
 ## ✨ Features
 
 - **No root needed** — machines run as normal app processes on the phone's own kernel
-- **Android 13 with Google Play** (an Android 12 engine is in progress, see the roadmap)
+- **Android 13 with Google Play**, and **Android 16** as an experimental choice when you create a machine
 - **GPU acceleration** through gfxstream on the phone's Vulkan driver (Adreno tested)
 - **Full-screen machines, VMOS-style** — no controls on top; tap with **three fingers** to minimize
 - **Machine cards** keep the last screen with **Enter** and **Power off**
 - **Several machines at once**, each in its own process with a Stop notification
 - **Survives HyperOS** — kill detection with **Resume**, plus a guided Xiaomi setup
 - **Lifts Android's 32-process limit by itself** through in-app Wireless debugging pairing, no PC
-- **Low memory mode** — Android Go settings, smaller app heaps and fewer cached apps
-- **Presets** instead of sliders: Battery (pauses when minimized), Balanced, Performance
+- **Low memory mode** — Android Go settings, smaller app heaps and fewer cached apps; automatic (on below 8 GB of RAM)
+- **Presets** instead of sliders: Battery (pauses when minimized), Balanced, Performance, Max (12 GB+ phones);
+  change a machine's preset and display any time from its screen
 - **Boot logs saved automatically** to `/sdcard/Nestbox/logs` when a machine fails to start
 - **Download or import** systems, and delete machines to free their storage
 - **Root inside the machine** (the phone stays unrooted): `su` for apps and shells
@@ -75,8 +76,8 @@ NestBox runs full virtual Android machines inside a normal app, in the style of 
 | | |
 |---|---|
 | Engine | [Wayondroid](https://github.com/yoro1836/wayondroid): tawcroot rootless runtime, userspace binder, gfxstream GPU |
-| Guest | LineageOS 20 · Android 13 (+ Google apps), or your own Wayondroid `.vrom` |
-| Download | 1.2 GB |
+| Guest | LineageOS 20 · Android 13 (+ Google apps); LineageOS 23.2 · Android 16 (+ Google apps, experimental); or your own Wayondroid `.vrom` |
+| Download | 1.2 GB (Android 13) · 1.4 GB (Android 16) |
 | Storage per machine | ~6 GB |
 | Machines at once | several |
 
@@ -153,8 +154,8 @@ Allow notifications and storage when asked; storage is only used for boot logs.
 running machine; the device model and the language apply from its next start. Location needs
 Android 12 or later in the guest.
 
-**Using less memory:** choose the **Balanced** preset and **720×1600**, and keep **Low memory mode**
-on (Settings › Engine; applies from the machine's second start). The RAM shown is real memory use (PSS).
+**Using less memory:** choose the **Balanced** preset and **720×1600**, and turn **Low memory mode**
+on (Settings › Engine; automatic by default, on below 8 GB of RAM; applies from the machine's next start). The RAM shown is real memory use (PSS).
 
 ## 🏗 Build from source
 
@@ -226,8 +227,12 @@ Finish every row of the Xiaomi setup, especially *Battery: No restrictions*, *Lo
 <details>
 <summary><b>It uses a lot of memory or feels slow</b></summary>
 
-Use **Balanced** and **720×1600**, keep **Low memory mode** and **GPU acceleration** on, and give the
-first boot time to finish compiling apps.
+Use **720×1600** (the default) and keep **GPU acceleration** on. On a 12 GB phone choose **Performance**
+or **Max** and leave **Low memory mode** off; on 6–8 GB use **Balanced** with it on. After the first
+boot NestBox halves animation times, disables apps a machine has no use for (Settings › Apps can enable
+them again) and compiles apps in the background for a few minutes, so the second start is faster.
+On the phone, add NestBox to HyperOS **Game Turbo** (or turn on performance mode), lock it in
+Recents, and keep the phone cool: it throttles when hot.
 </details>
 
 <details>
@@ -260,6 +265,8 @@ NestBox is licensed under the **[GNU GPL v3.0](LICENSE)** because it builds on W
 
 - [Wayondroid](https://github.com/yoro1836/wayondroid) — GPL-3.0; its tawcroot runtime is MIT
 - [Waydroid](https://waydro.id) and [LineageOS](https://lineageos.org) — the Android 13 system images
+- [WayDroid-ATV builds](https://github.com/WayDroid-ATV/waydroid-builds) — the Android 16 system images, downloaded from
+  their SourceForge page (not mirrored, at the author's request)
 - [libadb-android](https://github.com/MuntashirAkon/libadb-android), [Conscrypt](https://github.com/google/conscrypt)
 - Fonts: Roboto Flex and JetBrains Mono (SIL Open Font License)
 

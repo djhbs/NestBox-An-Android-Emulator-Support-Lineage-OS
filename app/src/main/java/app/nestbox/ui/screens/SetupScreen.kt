@@ -65,12 +65,17 @@ fun SetupScreen(vm: AppViewModel, nav: NavHostController) {
         Check("popup", NbIcons.Pip, "Floating windows", "Other permissions › Display pop-up"),
         // Approved addition: HyperOS kills guest processes past 32 unless this limit is off.
         Check("processes", NbIcons.DeveloperMode, "Background process limit", "Developer options › Wireless debugging"),
+        Check("gameturbo", NbIcons.Speed, "Game Turbo", "Security › Game Turbo › add NestBox"),
     )
     val isDone = { c: Check -> if (c.key == null) engineOk else done[c.key] == true }
     val allDone = checks.all(isDone)
     val fix = { key: String ->
         when (key) {
             "recents", "processes" -> dialog = key
+            "gameturbo" -> {
+                vm.openFix(key)
+                dialog = key
+            }
             else -> vm.openFix(key)
         }
     }
@@ -128,6 +133,15 @@ fun SetupScreen(vm: AppViewModel, nav: NavHostController) {
             onDismiss = { dialog = null },
         )
         "processes" -> PairingDialog(vm) { dialog = null }
+        "gameturbo" -> SetupDialog(
+            title = "Game Turbo",
+            body = "In Game Turbo, tap Add games (+), turn on NestBox, then come back. HyperOS then gives machines " +
+                "full CPU and GPU speed and stops pausing them. The Background process limit step also puts NestBox " +
+                "in Android's Performance game mode.",
+            confirm = "Done",
+            onConfirm = { vm.confirmFix("gameturbo"); dialog = null },
+            onDismiss = { dialog = null },
+        )
     }
 }
 

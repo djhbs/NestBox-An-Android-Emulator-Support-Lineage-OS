@@ -74,9 +74,77 @@ class ModernEngine(
         val dir = guestDir(vm.id)
         if (File(dir, "system.img").isFile) return@withContext
         val rom = Catalog.rom(vm.romId)
+        if (rom.source is Catalog.Source.Waydroid) {
+            val (system, vendor) = roms.ensureWaydroid(rom) { p, t -> onProgress(p * 0.7f, t) }
+            unpackWaydroid(rom, system, vendor, dir) { p, t -> onProgress(0.7f + p * 0.3f, t) }
+            return@withContext
+        }
         val vrom = roms.ensure(rom, vm.id, vm.importUri) { p, t -> onProgress(p * 0.7f, t) }
         unpackVrom(vrom, dir) { p, t -> onProgress(0.7f + p * 0.3f, t) }
         roms.delete(rom, vm.id) // imported copies are not kept twice
+    }
+
+    /** Waydroid's release zips: the .img inside each becomes system.img / vendor.img. */
+    private fun unpackWaydroid(rom: Catalog.Rom, system: File, vendor: File, dir: File, progress: (Float, String) -> Unit) {
+        dir.mkdirs()
+        ZipFile(system).use { sz ->
+            ZipFile(vendor).use { vz ->
+                val wanted = listOf("system.img" to sz, "vendor.img" to vz).map { (name, zip) ->
+                    val e = zip.entries().asSequence().firstOrNull { !it.isDirectory && it.name.endsWith(".img") }
+                        ?: throw IOException("${if (zip === sz) system.name else vendor.name} has no image inside")
+                    Triple(name, zip, e)
+                }
+                val need = wanted.sumOf { it.third.size }
+                checkSpace(dir, need)
+                var done = 0L
+                for ((name, zip, entry) in wanted) {
+                    extractEntry(zip, entry, File(dir, name), null) { n ->
+                        done += n
+                        progress(done.toFloat() / need, "Unpacking $name · ${RomStore.mb(done)} / ${RomStore.mb(need)}")
+                    }
+                }
+            }
+        }
+        File(dir, "manifest.json").writeText(
+            """{"kind":"waydroid","name":"${rom.name}","androidVersion":"${GuestProps.release(rom.sdk)}","apiLevel":${rom.sdk}}""" + "\n"
+        )
+    }
+
+    private fun checkSpace(dir: File, need: Long) {
+        val free = dir.usableSpace
+        if (free < need + 1_000_000_000L) {
+            throw IOException("Not enough free storage: needs ${RomStore.mb(need + 1_000_000_000L)}, ${RomStore.mb(free)} free")
+        }
+    }
+
+    /** Copies one zip entry to [out] (through a .part file), checking its SHA-256 when [expected] is given. */
+    private fun extractEntry(zip: ZipFile, entry: java.util.zip.ZipEntry, out: File, expected: String?, onBytes: (Long) -> Unit) {
+        val part = File(out.path + ".part")
+        val md = MessageDigest.getInstance("SHA-256")
+        var pending = 0L
+        zip.getInputStream(entry).use { input ->
+            part.outputStream().buffered(1 shl 18).use { os ->
+                val buf = ByteArray(1 shl 18)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    md.update(buf, 0, n)
+                    os.write(buf, 0, n)
+                    pending += n
+                    if (pending > 20_000_000) {
+                        onBytes(pending)
+                        pending = 0
+                    }
+                }
+            }
+        }
+        if (pending > 0) onBytes(pending)
+        val sha = md.digest().joinToString("") { "%02x".format(it) }
+        if (expected != null && !sha.equals(expected, true)) {
+            part.delete()
+            throw IOException("${out.name} is damaged (checksum mismatch). Delete the machine and download again.")
+        }
+        if (!part.renameTo(out)) throw IOException("Could not save ${out.name}")
     }
 
     /** .vrom = zip with manifest.json (sha256 per image), system.img and optional vendor.img. */
@@ -91,40 +159,15 @@ class ModernEngine(
             }.getOrNull().orEmpty()
             val wanted = listOf("vendor.img", "system.img").mapNotNull { n -> zip.getEntry(n)?.let { n to it } }
             if (wanted.none { it.first == "system.img" }) throw IOException("This ROM file has no system.img")
-            val free = dir.usableSpace
             val need = wanted.sumOf { it.second.size }
-            if (free < need + 1_000_000_000L) {
-                throw IOException("Not enough free storage: needs ${RomStore.mb(need + 1_000_000_000L)}, ${RomStore.mb(free)} free")
-            }
+            checkSpace(dir, need)
             File(dir, "manifest.json").writeText(manifestText)
             var done = 0L
             for ((name, entry) in wanted) {
-                val part = File(dir, "$name.part")
-                val md = MessageDigest.getInstance("SHA-256")
-                zip.getInputStream(entry).use { input ->
-                    part.outputStream().buffered(1 shl 18).use { os ->
-                        val buf = ByteArray(1 shl 18)
-                        var last = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            md.update(buf, 0, n)
-                            os.write(buf, 0, n)
-                            done += n
-                            if (done - last > 20_000_000) {
-                                last = done
-                                progress(done.toFloat() / need, "Unpacking $name · ${RomStore.mb(done)} / ${RomStore.mb(need)}")
-                            }
-                        }
-                    }
+                extractEntry(zip, entry, File(dir, name), sums[name]) { n ->
+                    done += n
+                    progress(done.toFloat() / need, "Unpacking $name · ${RomStore.mb(done)} / ${RomStore.mb(need)}")
                 }
-                val sha = md.digest().joinToString("") { "%02x".format(it) }
-                val expected = sums[name]
-                if (expected != null && !sha.equals(expected, true)) {
-                    part.delete()
-                    throw IOException("$name is damaged (checksum mismatch). Delete the machine and download again.")
-                }
-                part.renameTo(File(dir, name))
             }
         }
     }
@@ -141,7 +184,17 @@ class ModernEngine(
             helper = link
             scope.launch { link.events.collect(::onEvent) }
             link.connect()
-            val p = Catalog.preset(vm.preset)
+            val p = Catalog.preset(vm.preset).let { pr ->
+                // A preset never asks for more than the phone has.
+                val dm = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+                val maxHz = dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.supportedModes
+                    ?.maxOfOrNull { it.refreshRate.toInt() } ?: 60
+                pr.copy(
+                    cores = pr.cores.coerceAtMost(Runtime.getRuntime().availableProcessors()),
+                    ramGb = pr.ramGb.coerceAtMost((host.ramGb / 2).coerceAtLeast(2)),
+                    fps = pr.fps.coerceAtMost(maxHz.coerceAtLeast(60)),
+                )
+            }
             val (w, h) = vm.res.split('×', 'x').map { it.trim().toInt() }.let { it[0] to it[1] }
             val dm = context.resources.displayMetrics
             val dpi = (dm.densityDpi * w / dm.widthPixels.coerceAtLeast(1)).coerceIn(160, 640)
@@ -201,10 +254,14 @@ class ModernEngine(
         val h = helper ?: return
         val id = vm?.id ?: return
         val rom = vm?.let { Catalog.rom(it.romId) }
-        val cmds = (if (settings.lowMemory) GuestProps.RUNTIME_COMMANDS else emptyList()) + rom?.afterBoot.orEmpty()
+        val cmds = (if (settings.lowMemory) GuestProps.RUNTIME_COMMANDS else GuestProps.RUNTIME_COMMANDS_FULL) + rom?.afterBoot.orEmpty()
         for (cmd in cmds) {
             runCatching { h.request("exec", id, "8000", *cmd.toTypedArray(), timeoutMs = 10_000) }
         }
+        val tuned = File(guestDir(id), "nestbox.tuned")
+        if (runCatching { tuned.readText() }.getOrNull() != GuestProps.TUNED_VERSION &&
+            exitOk(runCatching { sh(GuestProps.FIRST_BOOT_SHELL, 60_000) }.getOrDefault(""))
+        ) tuned.writeText(GuestProps.TUNED_VERSION)
         vm?.let { v ->
             // Google services off: Play Services, its framework and the Play Store are disabled, not removed.
             val verb = if (v.gms) "enable" else "disable-user --user 0"
