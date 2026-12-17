@@ -16,8 +16,8 @@ android {
         // 28: legacy storage for the shared folder (/sdcard/Nestbox) and boot logs, and the engine may
         // run guest programs from app storage, which Android blocks for apps targeting 29+.
         targetSdk = 28
-        versionCode = 16
-        versionName = "0.8.0"
+        versionCode = 17
+        versionName = "0.8.1"
         ndk { abiFilters += "arm64-v8a" }
     }
 
