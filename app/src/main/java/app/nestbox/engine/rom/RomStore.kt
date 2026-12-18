@@ -219,15 +219,16 @@ class RomStore(private val context: Context) {
         }
     }
 
-    /** The original host first, then NestBox's GitHub copy (roms release) if there is one. */
-    private fun open(url: String, from: Long, to: Long = -1): HttpURLConnection = try {
-        connect(url, from, to)
-    } catch (e: IOException) {
-        val mirror = Catalog.mirrorOf(url) ?: throw e
-        try {
+    /**
+     * NestBox's GitHub copy (roms release) first when there is one: GitHub's CDN is much faster
+     * than SourceForge's mirrors. The original host if the copy fails.
+     */
+    private fun open(url: String, from: Long, to: Long = -1): HttpURLConnection {
+        val mirror = Catalog.mirrorOf(url) ?: return connect(url, from, to)
+        return try {
             connect(mirror, from, to)
         } catch (_: IOException) {
-            throw e
+            connect(url, from, to)
         }
     }
 

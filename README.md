@@ -39,9 +39,9 @@ NestBox runs full virtual Android machines inside a normal app, in the style of 
 ## ✨ Features
 
 - **No root needed** — machines run as normal app processes on the phone's own kernel
-- **Android 13 with Google Play**, and **Android 16** (with Google, or **Lite** without it) as experimental choices
+- **Android 13 with Google Play**, **Android 13 Lite** (no Google, 64-bit apps only) and **Android 10** (experimental, software rendering)
   when you create a machine; Android 16 is slimmed on the phone (about 0.5 GB of background apps removed)
-- **GPU acceleration** through gfxstream on the phone's Vulkan driver (Adreno tested)
+- **GPU acceleration** through gfxstream on the phone's Vulkan driver (Adreno tested); where the driver fails (Mali so far), the machine restarts with software rendering by itself
 - **Full-screen machines, VMOS-style** — no controls on top; tap with **three fingers** to minimize
 - **Machine cards** keep the last screen with **Enter** and **Power off**
 - **Several machines at once**, each in its own process with a Stop notification
@@ -77,8 +77,8 @@ NestBox runs full virtual Android machines inside a normal app, in the style of 
 | | |
 |---|---|
 | Engine | [Wayondroid](https://github.com/yoro1836/wayondroid): tawcroot rootless runtime, userspace binder, gfxstream GPU |
-| Guest | LineageOS 20 · Android 13 (+ Google apps); LineageOS 23.2 · Android 16 (+ Google apps, experimental); or your own Wayondroid `.vrom` |
-| Download | 1.2 GB (Android 13) · 1.4 GB (Android 16) · 1.1 GB (Android 16 Lite) |
+| Guest | LineageOS 20 · Android 13 (+ Google apps, or Lite); LineageOS 17.1 · Android 10 (experimental); or your own Wayondroid `.vrom`. Android 14+ needs packed APEX support (not yet) |
+| Download | 1.2 GB (Android 13) · 0.8 GB (Android 13 Lite) · 1 GB (Android 10) |
 | Storage per machine | ~6 GB |
 | Machines at once | several |
 

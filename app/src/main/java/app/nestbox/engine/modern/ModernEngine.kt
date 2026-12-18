@@ -59,6 +59,8 @@ class ModernEngine(
     private var viewW = 0
     private var viewH = 0
     private var watchdog: Job? = null
+    private var usedGpu = false
+    private val gpuPrefs by lazy { context.getSharedPreferences("engine", Context.MODE_PRIVATE) }
     /** When the running machine was started (measurement builds report its run time). */
     private var startedAt = 0L
 
@@ -214,8 +216,11 @@ class ModernEngine(
             if (vm.root) line("[nestbox] root on (su)", 0.46f)
             if (vm.shared) line("[nestbox] shared folder: /sdcard/Nestbox ↔ /sdcard/Host", 0.46f)
             if (settings.lowMemory) line("[nestbox] low memory mode on", 0.46f)
-            val gpu = settings.gpuAcceleration && rom.sdk >= 33
-            if (settings.gpuAcceleration && !gpu) line("[nestbox] Android ${GuestProps.release(rom.sdk)} has no ANGLE: software rendering", 0.46f)
+            val gpuFailed = gpuPrefs.getInt(GPU_FAILED, 0) == versionCode()
+            val gpu = settings.gpuAcceleration && rom.sdk >= 33 && !gpuFailed
+            if (settings.gpuAcceleration && rom.sdk < 33) line("[nestbox] Android ${GuestProps.release(rom.sdk)} has no ANGLE: software rendering", 0.46f)
+            else if (settings.gpuAcceleration && gpuFailed) line("[nestbox] this phone's GPU driver failed with NestBox before: software rendering", 0.46f)
+            usedGpu = gpu
             val reply = link.request(
                 "start", vm.id, guestDir(vm.id).path,
                 "ram_mb=${p.ramGb * 1024}",
@@ -247,7 +252,11 @@ class ModernEngine(
                         openDisplay()
                         scope.launch { tuneRunningGuest() }
                     }
-                    "error" -> scope.launch { fail(e.fields.getOrNull(2).orEmpty().ifBlank { "The machine stopped unexpectedly" }) }
+                    "error" -> scope.launch {
+                        val msg = e.fields.getOrNull(2).orEmpty().ifBlank { "The machine stopped unexpectedly" }
+                        if (msg.startsWith("The GPU server exited") && usedGpu && state.value is VmState.Booting) gpuFallback(msg)
+                        else fail(msg)
+                    }
                     "stopped" -> if (state.value !is VmState.Failed) state.value = VmState.Stopped
                 }
             }
@@ -263,18 +272,25 @@ class ModernEngine(
         val id = vm?.id ?: return
         val rom = vm?.let { Catalog.rom(it.romId) }
         val cmds = (if (settings.lowMemory) GuestProps.RUNTIME_COMMANDS else GuestProps.RUNTIME_COMMANDS_FULL) + rom?.afterBoot.orEmpty()
-        for (cmd in cmds) {
-            runCatching { h.request("exec", id, "8000", *cmd.toTypedArray(), timeoutMs = 10_000) }
+        // Google services off: Play Services, its framework and the Play Store are disabled, not removed.
+        val verb = if (vm?.gms != false) "enable" else "disable-user --user 0"
+        // device_config and pm keep their settings across boots, and each pm starts a Java
+        // process: run them only when something changed, not into every boot's first seconds.
+        val applied = File(guestDir(id), "nestbox.applied")
+        val key = (cmds.map { it.joinToString(" ") } + "gms=$verb").joinToString("\n")
+        if (runCatching { applied.readText() }.getOrNull() != key) {
+            var ok = true
+            for (cmd in cmds) {
+                ok = runCatching { h.request("exec", id, "8000", *cmd.toTypedArray(), timeoutMs = 10_000).ok }.getOrDefault(false) && ok
+            }
+            // A ROM without Google has none of these packages: pm fails, nothing to change.
+            ok = runCatching { sh(GMS_PACKAGES.joinToString("; ") { "pm $verb $it >/dev/null 2>&1" }, 30_000) }.isSuccess && ok
+            if (ok) applied.writeText(key)
         }
         val tuned = File(guestDir(id), "nestbox.tuned")
         if (runCatching { tuned.readText() }.getOrNull() != GuestProps.TUNED_VERSION &&
             exitOk(runCatching { sh(GuestProps.FIRST_BOOT_SHELL, 60_000) }.getOrDefault(""))
         ) tuned.writeText(GuestProps.TUNED_VERSION)
-        vm?.let { v ->
-            // Google services off: Play Services, its framework and the Play Store are disabled, not removed.
-            val verb = if (v.gms) "enable" else "disable-user --user 0"
-            runCatching { sh(GMS_PACKAGES.joinToString("; ") { "pm $verb $it" }, 30_000) }
-        }
         vm?.spoof?.let { p ->
             if (p.region != "Off") sh(Spoof.liveCommands(p).joinToString("; "), 20_000)
             startLocation(p)
@@ -308,13 +324,21 @@ class ModernEngine(
                     n
                 }
                 val g = "/data/local/tmp/${stage.name}"
-                val out = if (names.size == 1) sh("pm install -r -t $g/base.apk", 240_000)
-                else {
+                val size = names.associateWith { File(stage, it).length() }
+                // A path makes system_server open the file through cmd's callback, with an SELinux
+                // check that a file copied in from the phone can fail; streaming it the way
+                // `adb install` does avoids that.
+                val out = if (names.size == 1) {
+                    val first = sh("pm install -r -t $g/base.apk", 240_000)
+                    if ("Success" in first) first
+                    else sh("cat $g/base.apk | pm install -r -t -S ${size["base.apk"]}", 240_000)
+                } else {
                     val created = sh("pm install-create -r -t", 30_000)
                     val session = Regex("""\[(\d+)]""").find(created)?.groupValues?.get(1)
                         ?: throw IOException(pmError(created))
                     for (n in names) {
-                        val w = sh("pm install-write $session $n $g/$n", 180_000)
+                        var w = sh("pm install-write $session $n $g/$n", 180_000)
+                        if ("Success" !in w) w = sh("cat $g/$n | pm install-write -S ${size[n]} $session $n -", 180_000)
                         if ("Success" !in w) {
                             runCatching { sh("pm install-abandon $session", 15_000) }
                             throw IOException(pmError(w))
@@ -339,7 +363,8 @@ class ModernEngine(
         // Device identity and the rest apply from the next start.
         GuestProps.writeOverlay(guestDir(vmId), Catalog.rom(v.romId), settings.lowMemory, vm!!, context.applicationInfo.nativeLibraryDir, context.assets)
         if (state.value !is VmState.Running) return@runCatching
-        sh(Spoof.liveCommands(spoof).joinToString("; "), 20_000)
+        val out = sh(Spoof.liveCommands(spoof).joinToString(" && "), 20_000)
+        if (!exitOk(out)) throw IOException(out.lineSequence().drop(1).lastOrNull { it.isNotBlank() } ?: "The guest refused the region settings")
         startLocation(spoof)
     }
 
@@ -421,10 +446,42 @@ class ModernEngine(
                 val elapsed = (System.currentTimeMillis() - started) / 1000f
                 fresh.takeLast(2).forEach { line(it.substringAfter("> ").take(160), (0.5f + elapsed / 600f).coerceAtMost(0.95f)) }
             }
+            // Mali: the GPU buffers it shares are read-only, so the guest's ANGLE can't allocate and
+            // SurfaceFlinger crash-loops while the GPU server stays up (issue #4). Same cure.
+            val sfCrashes = lines.count { "Service 'surfaceflinger'" in it && "received signal" in it }
+            if (usedGpu && (sfCrashes >= 3 || zygoteStarts >= 8)) {
+                // A new job: gpuFallback cancels this watchdog.
+                scope.launch { gpuFallback("SurfaceFlinger keeps crashing with GPU acceleration") }
+                return
+            }
             if (zygoteStarts >= 8) return fail("The guest keeps restarting (zygote crashed $zygoteStarts times)")
             if (System.currentTimeMillis() - started > 15 * 60_000) return fail("The guest did not finish booting in 15 minutes")
         }
     }
+
+    /**
+     * Some phones' Vulkan drivers can't run the GPU server (Galaxy A32, Mali-G52: vkCreateInstance
+     * not found), or share buffers the guest can't map (Mali-G615, issue #4). Instead of failing, boot again with software rendering, and keep doing so on
+     * this phone until the app is updated (a new version tries the GPU once more).
+     */
+    private suspend fun gpuFallback(message: String) {
+        val v = vm ?: return fail(message)
+        gpuPrefs.edit().putInt(GPU_FAILED, versionCode()).apply()
+        line("[nestbox] $message: retrying with software rendering", 0.44f)
+        watchdog?.cancel()
+        closeDisplay()
+        helper?.let {
+            runCatching { it.request("stop", v.id, timeoutMs = 30_000) }
+            runCatching { it.request("quit", timeoutMs = 8_000) }
+            it.destroy()
+        }
+        helper = null
+        // The GPU attempt's crash lines must not count against the new boot.
+        runCatching { File(guestDir(v.id), "rootless/rootfs/dev/kmsg").takeIf { it.isFile }?.writeText("") }
+        start(v, null)
+    }
+
+    private fun versionCode() = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode.toInt()
 
     private suspend fun fail(message: String) {
         if (state.value is VmState.Failed) return
@@ -449,7 +506,7 @@ class ModernEngine(
             appendLine("Nestbox ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}")
             appendLine("Machine: ${v.name} (${v.id}) · Modern · ${v.romId} · ${v.preset} · ${v.res}")
             appendLine("Phone: ${host.deviceName} · ${host.osVersion} · ${host.socName} · ${host.gpu}")
-            appendLine("GPU acceleration: ${settings.gpuAcceleration}")
+            appendLine("GPU acceleration: ${settings.gpuAcceleration} (used: $usedGpu)")
             appendLine("Failure: $message")
         }
         if (h != null) {
@@ -580,6 +637,7 @@ class ModernEngine(
     private fun nativeLib(name: String) = File(context.applicationInfo.nativeLibraryDir, name).path
 
     companion object {
+        private const val GPU_FAILED = "gpu_failed_version"
         val KEYS = intArrayOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_APP_SWITCH)
         private val GMS_PACKAGES = listOf("com.google.android.gms", "com.google.android.gsf", "com.android.vending")
     }

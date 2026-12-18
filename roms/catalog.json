@@ -1,5 +1,5 @@
 {
-  "about": "Every system NestBox can download, with sizes and SHA-256. The app's copy is app/src/main/java/app/nestbox/vm/Catalog.kt. scripts/rom/mirror_roms.py copies the files to this repository's 'roms' release, which the app falls back to.",
+  "about": "Every system NestBox can download, with sizes and SHA-256. The app's copy is app/src/main/java/app/nestbox/vm/Catalog.kt. scripts/rom/mirror_roms.py copies the files to this repository's 'roms' release, which the app tries first (GitHub is faster than SourceForge).",
   "roms": [
     {
       "id": "a13gapps",
@@ -10,8 +10,47 @@
       "system": {
         "url": "https://github.com/yoro1836/wayondroid/releases/download/rom-GAPPS/waydroid-lineage20-gapps.vrom",
         "bytes": 1157079790,
-        "sha256": "2c5fed8e18a9c8b5857c12bc4f0b564a7501df1ba02163c7cd052bbe6a48cc57",
-        "mirror": "a13gapps-system.vrom"
+        "sha256": "2c5fed8e18a9c8b5857c12bc4f0b564a7501df1ba02163c7cd052bbe6a48cc57"
+      }
+    },
+    {
+      "id": "a13lite",
+      "engine": "modern",
+      "name": "Android 13 Lite",
+      "sdk": 33,
+      "kind": "waydroid-zips",
+      "note": "Official Waydroid VANILLA build, 64-bit only, no Google.",
+      "system": {
+        "url": "https://sourceforge.net/projects/waydroid/files/images/system/lineage/waydroid_arm64_only/lineage-20.0-20260927-VANILLA-waydroid_arm64_only-system.zip/download",
+        "bytes": 733009660,
+        "sha256": "a7806741ea8ca5be917d0c66b031d97a60abb7a95031ca5b35c40620b6273ccd",
+        "mirror": "a13lite-system.zip"
+      },
+      "vendor": {
+        "url": "https://sourceforge.net/projects/waydroid/files/images/vendor/waydroid_arm64_only/lineage-20.0-20260927-MAINLINE-waydroid_arm64_only-vendor.zip/download",
+        "bytes": 77357342,
+        "sha256": "bd502c53ada5019e0fad3beb6feb248ce45c9ea500870f4725e0d12624baef0a",
+        "mirror": "a13lite-vendor.zip"
+      }
+    },
+    {
+      "id": "a10gapps",
+      "engine": "modern",
+      "name": "Android 10 + Google",
+      "sdk": 29,
+      "kind": "waydroid-zips",
+      "note": "Official Waydroid GAPPS build (last Android 10 one, 2022). Experimental: software rendering.",
+      "system": {
+        "url": "https://sourceforge.net/projects/waydroid/files/images/system/lineage/waydroid_arm64/lineage-17.1-20220723-GAPPS-waydroid_arm64-system.zip/download",
+        "bytes": 908680142,
+        "sha256": "c8f01418cd6c7bfa3fd0f55a72a2da1225626e79b331f11dad2f0c86e63355f3",
+        "mirror": "a10gapps-system.zip"
+      },
+      "vendor": {
+        "url": "https://sourceforge.net/projects/waydroid/files/images/vendor/waydroid_arm64/lineage-17.1-20220723-MAINLINE-waydroid_arm64-vendor.zip/download",
+        "bytes": 79475718,
+        "sha256": "4a40747f9a9a5ecdc7d881cf546232a9a8ff68b90ecd489a90f6d6499175da21",
+        "mirror": "a10gapps-vendor.zip"
       }
     },
     {

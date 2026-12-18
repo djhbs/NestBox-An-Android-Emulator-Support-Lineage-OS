@@ -74,6 +74,26 @@ object Catalog {
             gms = true,
         ),
         Rom(
+            "a13lite", MODERN, "Android 13 Lite", "BETA", "13 Lite",
+            "LineageOS 20 · no Google · 64-bit apps only · 0.8 GB download", "0.8 GB",
+            // Official Waydroid build. 64-bit only: less memory, but 32-bit-only apps won't install.
+            Source.Waydroid(
+                Source.File("$WAYDROID/system/lineage/waydroid_arm64_only/lineage-20.0-20260927-VANILLA-waydroid_arm64_only-system.zip/download", "a7806741ea8ca5be917d0c66b031d97a60abb7a95031ca5b35c40620b6273ccd", 733_009_660),
+                Source.File("$WAYDROID/vendor/waydroid_arm64_only/lineage-20.0-20260927-MAINLINE-waydroid_arm64_only-vendor.zip/download", "bd502c53ada5019e0fad3beb6feb248ce45c9ea500870f4725e0d12624baef0a", 77_357_342),
+            ),
+        ),
+        Rom(
+            "a10gapps", MODERN, "Android 10 + Google", "EXPERIMENTAL", "10 GApps",
+            "LineageOS 17.1 · Play Store · 2022 build · software rendering · 1 GB download", "1 GB",
+            // Official Waydroid build (its last Android 10 one). No ANGLE, so no GPU acceleration;
+            // the engine was made for Android 13, so this may not boot.
+            Source.Waydroid(
+                Source.File("$WAYDROID/system/lineage/waydroid_arm64/lineage-17.1-20220723-GAPPS-waydroid_arm64-system.zip/download", "c8f01418cd6c7bfa3fd0f55a72a2da1225626e79b331f11dad2f0c86e63355f3", 908_680_142),
+                Source.File("$WAYDROID/vendor/waydroid_arm64/lineage-17.1-20220723-MAINLINE-waydroid_arm64-vendor.zip/download", "4a40747f9a9a5ecdc7d881cf546232a9a8ff68b90ecd489a90f6d6499175da21", 79_475_718),
+            ),
+            gms = true, sdk = 29,
+        ),
+        Rom(
             "a16gapps", MODERN, "Android 16 + Google", "EXPERIMENTAL", "16 GApps",
             "LineageOS 23.2 · WayDroid-ATV build · 1.4 GB download", "1.4 GB",
             // github.com/WayDroid-ATV/waydroid-builds: the author asks not to mirror, so no NestBox copy.
@@ -96,8 +116,8 @@ object Catalog {
         Rom("a13imp", MODERN, "Import ROM", "FILE", "13 Custom", ".vrom file for Wayondroid", "local file", Source.Import),
     )
 
+    private const val WAYDROID = "https://sourceforge.net/projects/waydroid/files/images"
     private const val A16 = "https://sourceforge.net/projects/waydroid-atv/files/images"
-
 
     val presets = listOf(
         Preset("battery", "Battery", 2, 2, 30, "2 cores · 2 GB cap · 30 fps · pauses when hidden"),
@@ -142,12 +162,16 @@ object Catalog {
     fun country(r: Region) = r.code.lowercase(java.util.Locale.ROOT)
 
     /**
-     * Copies of the downloads on NestBox's GitHub (release "roms", uploaded with
-     * scripts/rom/mirror_roms.sh). Used when the original host fails; same SHA-256 checks.
+     * Copies of the official Waydroid downloads on NestBox's GitHub (release "roms"), tried first
+     * because GitHub is much faster than SourceForge; same SHA-256 checks. WayDroid-ATV builds
+     * are never copied (their author asks not to mirror).
      */
     private const val MIRROR = "https://github.com/rifatrajbd/NestBox-An-Android-Emulator-Support-Lineage-OS/releases/download/roms/"
     private val MIRRORS = mapOf(
-        "https://github.com/yoro1836/wayondroid/releases/download/rom-GAPPS/waydroid-lineage20-gapps.vrom" to "a13gapps-system.vrom",
+        "$WAYDROID/system/lineage/waydroid_arm64_only/lineage-20.0-20260927-VANILLA-waydroid_arm64_only-system.zip/download" to "a13lite-system.zip",
+        "$WAYDROID/vendor/waydroid_arm64_only/lineage-20.0-20260927-MAINLINE-waydroid_arm64_only-vendor.zip/download" to "a13lite-vendor.zip",
+        "$WAYDROID/system/lineage/waydroid_arm64/lineage-17.1-20220723-GAPPS-waydroid_arm64-system.zip/download" to "a10gapps-system.zip",
+        "$WAYDROID/vendor/waydroid_arm64/lineage-17.1-20220723-MAINLINE-waydroid_arm64-vendor.zip/download" to "a10gapps-vendor.zip",
     )
 
     fun mirrorOf(url: String): String? = MIRRORS[url]?.let { MIRROR + it }

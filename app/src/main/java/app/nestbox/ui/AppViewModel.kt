@@ -420,11 +420,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val p = spoofDraft.value
         val place = Catalog.place(p.place)
         val profile = p.copy(lat = place.lat, lng = place.lng)
+        val before = repo.get(id)?.spoof
         repo.update(id) { it.copy(spoof = profile) }
-        showToast("Profile applied · reopen apps to refresh")
         // A running machine takes the region and location now; device identity at its next start.
         val vm = repo.get(id) ?: return
-        if (status(vm) == VmStatus.Running) viewModelScope.launch { engine.applySpoof(id, profile) }
+        val restart = before?.device != profile.device
+        if (status(vm) != VmStatus.Running) return showToast("Profile saved · applies when the machine starts")
+        viewModelScope.launch {
+            engine.applySpoof(id, profile)
+                .onSuccess {
+                    showToast(if (restart) "Region and location applied · restart the machine for the new device" else "Profile applied · reopen apps to refresh")
+                }
+                .onFailure { showToast("Could not apply the profile" + reason(it)) }
+        }
     }
 
     /** Reads the shared folder (machines see it live as /sdcard/Host). */
