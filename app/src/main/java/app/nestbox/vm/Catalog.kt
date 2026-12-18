@@ -53,6 +53,7 @@ object Catalog {
         Preset("battery", "Battery", 2, 2, 30, "2 cores · 2 GB cap · 30 fps · pauses when hidden"),
         Preset("balanced", "Balanced", 4, 3, 60, "4 cores · 3 GB cap · 60 fps"),
         Preset("perf", "Performance", 6, 4, 90, "6 cores · 4 GB cap · 90 fps · runs warmer"),
+        Preset("perf60", "Performance 60", 6, 4, 60, "6 cores · 4 GB cap · 60 fps · cooler than 90"),
     )
 
     val resolutions = listOf("720×1600", "1080×2400", "900×2000")
