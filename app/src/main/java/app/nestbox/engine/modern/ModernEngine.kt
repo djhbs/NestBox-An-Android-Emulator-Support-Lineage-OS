@@ -59,6 +59,8 @@ class ModernEngine(
     private var viewW = 0
     private var viewH = 0
     private var watchdog: Job? = null
+    /** When the running machine was started (measurement builds report its run time). */
+    private var startedAt = 0L
 
     private fun guestDir(id: String) = File(base, "$id/guest")
 
@@ -202,6 +204,12 @@ class ModernEngine(
             // The rootfs only exists after the first boot extracts it, so this applies from the second boot.
             // NestBox's engine build applies these on every start, from the first boot.
             val rom = Catalog.rom(vm.romId)
+            if (app.nestbox.BuildConfig.TAWC_STATS) {
+                // Every run is measured on its own: tawcroot adds into this file from every guest process.
+                File(guestDir(vm.id), "rootless/tawcroot-stats").delete()
+                line("[nestbox] measurement build: trap statistics on, saved at Power off", 0.45f)
+            }
+            startedAt = android.os.SystemClock.elapsedRealtime()
             GuestProps.writeOverlay(guestDir(vm.id), rom, settings.lowMemory, vm, context.applicationInfo.nativeLibraryDir, context.assets)
             if (vm.root) line("[nestbox] root on (su)", 0.46f)
             if (vm.shared) line("[nestbox] shared folder: /sdcard/Nestbox ↔ /sdcard/Host", 0.46f)
@@ -528,6 +536,7 @@ class ModernEngine(
             it.destroy()
         }
         helper = null
+        if (app.nestbox.BuildConfig.TAWC_STATS) runCatching { saveStats(vmId) }
         if (state.value !is VmState.Failed) state.value = VmState.Stopped
     }
 
@@ -542,6 +551,31 @@ class ModernEngine(
     }
 
     override suspend fun reconnect(vm: VmConfig) = state.value is VmState.Running
+
+    /** Measurement builds: the run's tawcroot statistics to /sdcard/Nestbox/logs (read with scripts/read_stats.py). */
+    private fun saveStats(vmId: String) {
+        val src = File(guestDir(vmId), "rootless/tawcroot-stats")
+        if (!src.isFile || src.length() == 0L) return
+        val v = vm
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(java.util.Date())
+        @Suppress("DEPRECATION")
+        val dir = File(android.os.Environment.getExternalStorageDirectory(), "Nestbox/logs").apply { mkdirs() }
+        val base = "stats-$vmId-$stamp"
+        src.copyTo(File(dir, "$base.bin"), overwrite = true)
+        val secs = (android.os.SystemClock.elapsedRealtime() - startedAt) / 1000
+        File(dir, "$base.txt").writeText(
+            buildString {
+                appendLine("seconds=$secs")
+                appendLine("rom=${v?.romId}")
+                appendLine("preset=${v?.preset}")
+                appendLine("res=${v?.res}")
+                appendLine("gpu=${settings.gpuAcceleration}")
+                appendLine("lowMemory=${settings.lowMemory}")
+                appendLine("phone=${host.deviceName} · ${host.socName} · ${host.ramGb} GB · ${host.osVersion}")
+                appendLine("app=${app.nestbox.BuildConfig.VERSION_NAME}")
+            }
+        )
+    }
 
     private fun nativeLib(name: String) = File(context.applicationInfo.nativeLibraryDir, name).path
 

@@ -39,7 +39,8 @@ NestBox runs full virtual Android machines inside a normal app, in the style of 
 ## ✨ Features
 
 - **No root needed** — machines run as normal app processes on the phone's own kernel
-- **Android 13 with Google Play**, and **Android 16** as an experimental choice when you create a machine
+- **Android 13 with Google Play**, and **Android 16** (with Google, or **Lite** without it) as experimental choices
+  when you create a machine; Android 16 is slimmed on the phone (about 0.5 GB of background apps removed)
 - **GPU acceleration** through gfxstream on the phone's Vulkan driver (Adreno tested)
 - **Full-screen machines, VMOS-style** — no controls on top; tap with **three fingers** to minimize
 - **Machine cards** keep the last screen with **Enter** and **Power off**
@@ -77,7 +78,7 @@ NestBox runs full virtual Android machines inside a normal app, in the style of 
 |---|---|
 | Engine | [Wayondroid](https://github.com/yoro1836/wayondroid): tawcroot rootless runtime, userspace binder, gfxstream GPU |
 | Guest | LineageOS 20 · Android 13 (+ Google apps); LineageOS 23.2 · Android 16 (+ Google apps, experimental); or your own Wayondroid `.vrom` |
-| Download | 1.2 GB (Android 13) · 1.4 GB (Android 16) |
+| Download | 1.2 GB (Android 13) · 1.4 GB (Android 16) · 1.1 GB (Android 16 Lite) |
 | Storage per machine | ~6 GB |
 | Machines at once | several |
 
@@ -203,6 +204,9 @@ Engine binaries are not stored in the repository; the scripts place them in
 - `bridge/` — app installs, spoofing and the shared folder
 - `scripts/rom/` — copies the system downloads to this repository's `roms` release; see [roms/catalog.json](roms/catalog.json)
 - `scripts/patch_tawcroot.py` — the HyperOS fix: entries a process cannot `fstat` are hidden from its own `/proc/self/fd` listing (zygote aborted with "Unable to stat 4"); unpatched, the build is byte-identical to upstream
+- `scripts/patch_tawcroot_uevent.py` — the guest never hears the phone's device events (MediaTek boot crash 139)
+- `scripts/patch_tawcroot_binder.py` — binder `ioctl`, `sendmsg`, `sendto`, `prctl`, `dup`, `dup3` and `fcntl` take tawcroot's fast path instead of a SIGSYS trap each
+- `scripts/read_stats.py` — reads a measurement build's trap statistics (`EXTRA_CFLAGS="-DTAWCROOT_STATS -DTAWCROOT_FASTPATH=1" scripts/build_tawcroot.sh …`, then `./gradlew assembleDebug -Pstats`); saved to `/sdcard/Nestbox/logs` at Power off
 - `design/` — the original UI design and spec (open the `.dc.html` in a browser)
 
 </details>

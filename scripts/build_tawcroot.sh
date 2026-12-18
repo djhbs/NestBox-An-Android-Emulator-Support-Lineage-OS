@@ -6,6 +6,7 @@
 #   source: https://codeload.github.com/yoro1836/wayondroid/tar.gz/a45f80b (the bundled build)
 #   patch:  scripts/patch_tawcroot.py is applied to tawcroot/src/syscalls_fd.c first,
 #           scripts/patch_tawcroot_uevent.py to tawcroot/src/syscalls_socket.c
+#           and scripts/patch_tawcroot_binder.py to tawcroot/src/fastpath.c
 set -euo pipefail
 
 SRC="$1/tawcroot"
@@ -21,6 +22,7 @@ CC=("$BIN/clang" --target=aarch64-linux-android29)
 PY="$(command -v python3 || command -v python)"
 grep -q nb_drop_dead_fds "$SRC/src/syscalls_fd.c" || "$PY" -I "$HERE/patch_tawcroot.py" "$SRC/src/syscalls_fd.c"
 grep -q nb_stub "$SRC/src/syscalls_socket.c" || "$PY" -I "$HERE/patch_tawcroot_uevent.py" "$SRC/src/syscalls_socket.c"
+grep -q nb_binder_fast "$SRC/src/fastpath.c" || "$PY" -I "$HERE/patch_tawcroot_binder.py" "$SRC/src/fastpath.c"
 
 SOURCES=(sysv_sem sysv_shm proc_tcp namespace cgroup mounts uts netemu blocking ports main io strings
   filter filter_build handler dispatch rescue path path_scratch path_fold path_orchestrate path_resolve
@@ -30,7 +32,9 @@ SOURCES=(sysv_sem sysv_shm proc_tcp namespace cgroup mounts uts netemu blocking 
   exec_handler syscalls_exec supervisor)
 ASM=(aarch64_stub aarch64_loader_jump aarch64_fastpath)
 
-CFLAGS=(-O2 -fno-strict-aliasing -fno-stack-protector -fvisibility=hidden -fno-exceptions
+# EXTRA_CFLAGS="-DTAWCROOT_STATS -DTAWCROOT_FASTPATH=1": NestBox's measurement build (scripts/read_stats.py)
+read -r -a EXTRA <<< "${EXTRA_CFLAGS:-}"
+CFLAGS=("${EXTRA[@]}" -O2 -fno-strict-aliasing -fno-stack-protector -fvisibility=hidden -fno-exceptions
   -fno-asynchronous-unwind-tables -ffreestanding -Wall -Wextra -Werror -Wframe-larger-than=1024
   -mno-outline-atomics -I"$SRC/include")
 LDFLAGS=(-static -nostdlib -nostartfiles -Wl,--build-id=none -Wl,-z,noexecstack -Wl,-z,relro

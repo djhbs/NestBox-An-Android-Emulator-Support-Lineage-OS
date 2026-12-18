@@ -31,6 +31,24 @@
         "bytes": 154046093,
         "sha256": "8b942dffd8531ccdeccedd64b5dafa6e11074ac44b428b5afcf0aa02d9d11822"
       }
+    },
+    {
+      "id": "a16lite",
+      "engine": "modern",
+      "name": "Android 16 Lite",
+      "sdk": 36,
+      "kind": "waydroid-zips",
+      "note": "WayDroid-ATV VANILLA build, no Google. Not mirrored, at the author's request.",
+      "system": {
+        "url": "https://sourceforge.net/projects/waydroid-atv/files/images/system/waydroid_arm64/lineage-23.2-20260313-VANILLA-waydroid_arm64-system.zip/download",
+        "bytes": 927771924,
+        "sha256": "7f6e0c1143f5360251992bf97521b0fdb7381f7cc2d1b326bd93f30ae7f3ddd5"
+      },
+      "vendor": {
+        "url": "https://sourceforge.net/projects/waydroid-atv/files/images/vendor/waydroid_arm64/lineage-23.2-20260313-MAINLINE-waydroid_arm64-vendor.zip/download",
+        "bytes": 154046093,
+        "sha256": "8b942dffd8531ccdeccedd64b5dafa6e11074ac44b428b5afcf0aa02d9d11822"
+      }
     }
   ]
 }

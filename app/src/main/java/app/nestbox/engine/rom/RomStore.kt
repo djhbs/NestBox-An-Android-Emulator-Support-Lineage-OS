@@ -72,10 +72,13 @@ class RomStore(private val context: Context) {
         withContext(Dispatchers.IO) {
             val src = rom.source as Catalog.Source.Waydroid
             val share = src.system.bytes.toFloat() / src.bytes
-            val system = ensureFile(src.system, File(dir, "${rom.id}-system.zip"), "Downloading system") { p, t -> progress(p * share, t) }
-            val vendor = ensureFile(src.vendor, File(dir, "${rom.id}-vendor.zip"), "Downloading vendor") { p, t -> progress(share + p * (1 - share), t) }
+            val system = ensureFile(src.system, File(dir, zipName(src.system.url)), "Downloading system") { p, t -> progress(p * share, t) }
+            val vendor = ensureFile(src.vendor, File(dir, zipName(src.vendor.url)), "Downloading vendor") { p, t -> progress(share + p * (1 - share), t) }
             system to vendor
         }
+
+    /** "…/lineage-…-vendor.zip/download" -> "lineage-…-vendor.zip": systems sharing a vendor share its download. */
+    private fun zipName(url: String) = url.removeSuffix("/download").substringAfterLast('/')
 
     private suspend fun ensureFile(src: Catalog.Source.File, out: File, label: String, progress: (Float, String) -> Unit): File {
         if (out.isFile && out.length() == src.bytes) return out

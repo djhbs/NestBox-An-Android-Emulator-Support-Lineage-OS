@@ -402,7 +402,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val vm = VmConfig(
             id = repo.newId(), name = d.name.ifBlank { "Machine" }, engine = d.engine, romId = d.rom,
             importUri = d.importUri, preset = d.preset, res = d.res,
-            root = d.root, xposed = d.xposed, gms = d.gms, keepAlive = d.keepAlive, shared = d.shared,
+            root = d.root, xposed = d.xposed,
+            // A system without Google (Android 16 Lite) has nothing to switch.
+            gms = d.gms && (Catalog.rom(d.rom).gms || Catalog.rom(d.rom).source == Catalog.Source.Import), keepAlive = d.keepAlive, shared = d.shared,
         )
         repo.add(vm)
         start(vm.id)

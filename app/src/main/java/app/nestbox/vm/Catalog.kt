@@ -28,6 +28,8 @@ object Catalog {
         val remove: List<String> = emptyList(),
         /** Commands run in the guest after it boots (exec). */
         val afterBoot: List<List<String>> = emptyList(),
+        /** Kept for machines that already use it, but not offered for new machines. */
+        val hidden: Boolean = false,
     )
     data class Preset(val id: String, val name: String, val cores: Int, val ramGb: Int, val fps: Int, val sub: String)
     data class Place(val name: String, val coords: String, val lat: Double?, val lng: Double?)
@@ -35,6 +37,30 @@ object Catalog {
 
     val modes = listOf(
         Mode(MODERN, "Modern", "Wayondroid engine · Android 13 · several machines at once"),
+    )
+
+    /**
+     * Android 16 apps a machine has no use for, deleted from its system before every boot (a no-op
+     * once gone): backup, diagnostics, camera (no camera here), a second gallery, music, calendar,
+     * recorder, wallpapers, webcam, wallet, screensaver, the Waydroid updater. Kept: launcher,
+     * keyboard, WebView, Settings, Files, Contacts, Clock, Calculator, Glimpse, Jelly, ThemePicker.
+     */
+    private val A16_SLIM = listOf(
+        "/system/system_ext/priv-app/Seedvault", "/system/priv-app/DeviceDiagnostics",
+        "/system/system_ext/priv-app/EmergencyInfo", "/system/product/app/Aperture",
+        "/system/product/app/ApertureLensLauncher", "/system/product/app/Gallery2", "/system/product/app/Twelve",
+        "/system/product/app/Etar", "/system/product/app/Recorder", "/system/product/app/Backgrounds",
+        "/system/priv-app/DeviceAsWebcam", "/system/system_ext/priv-app/QuickAccessWallet",
+        "/system/product/app/PhotoTable", "/system/app/EasterEgg", "/system/priv-app/LiveWallpapersPicker",
+        "/system/priv-app/DynamicSystemInstallationService", "/system/system_ext/priv-app/WaydroidUpdater",
+    )
+
+    /** Google apps that run in the background and are not needed for Play Store and Play Services. */
+    private val A16_GOOGLE_SLIM = listOf(
+        "/system/product/priv-app/Velvet", "/system/product/app/SpeechServicesByGoogle",
+        "/system/product/app/talkback", "/system/product/priv-app/Wellbeing", "/system/product/priv-app/GoogleRestore",
+        "/system/product/app/MarkupGoogle_v2", "/system/product/priv-app/AndroidAutoStub",
+        "/system/product/app/PrebuiltExchange3Google",
     )
 
     val roms = listOf(
@@ -55,12 +81,23 @@ object Catalog {
                 Source.File("$A16/system/waydroid_arm64/lineage-23.2-20260313-GAPPS-waydroid_arm64-system.zip/download", "d1a408e13f90b4d7c1ca952c542144ee89180c8e2e3ad0fad4a5dc6e2fd19b17", 1_236_307_076),
                 Source.File("$A16/vendor/waydroid_arm64/lineage-23.2-20260313-MAINLINE-waydroid_arm64-vendor.zip/download", "8b942dffd8531ccdeccedd64b5dafa6e11074ac44b428b5afcf0aa02d9d11822", 154_046_093),
             ),
-            gms = true, sdk = 36,
+            // Hidden: Android 14+ ships packed APEX modules, which the rootless engine cannot mount yet.
+            gms = true, sdk = 36, remove = A16_SLIM + A16_GOOGLE_SLIM, hidden = true,
+        ),
+        Rom(
+            "a16lite", MODERN, "Android 16 Lite", "EXPERIMENTAL", "16 Lite",
+            "LineageOS 23.2 · no Google · lightest · 1.1 GB download", "1.1 GB",
+            Source.Waydroid(
+                Source.File("$A16/system/waydroid_arm64/lineage-23.2-20260313-VANILLA-waydroid_arm64-system.zip/download", "7f6e0c1143f5360251992bf97521b0fdb7381f7cc2d1b326bd93f30ae7f3ddd5", 927_771_924),
+                Source.File("$A16/vendor/waydroid_arm64/lineage-23.2-20260313-MAINLINE-waydroid_arm64-vendor.zip/download", "8b942dffd8531ccdeccedd64b5dafa6e11074ac44b428b5afcf0aa02d9d11822", 154_046_093),
+            ),
+            sdk = 36, remove = A16_SLIM, hidden = true,
         ),
         Rom("a13imp", MODERN, "Import ROM", "FILE", "13 Custom", ".vrom file for Wayondroid", "local file", Source.Import),
     )
 
     private const val A16 = "https://sourceforge.net/projects/waydroid-atv/files/images"
+
 
     val presets = listOf(
         Preset("battery", "Battery", 2, 2, 30, "2 cores · 2 GB cap · 30 fps · pauses when hidden"),
@@ -119,7 +156,7 @@ object Catalog {
     /** Systems that no longer exist (Classic 8.1, the Pixel Experience port) map onto Android 13. */
     fun rom(id: String) = roms.firstOrNull { it.id == id } ?: roms.first()
 
-    fun romsFor(engine: String) = roms.filter { it.engine == engine }
+    fun romsFor(engine: String) = roms.filter { it.engine == engine && !it.hidden }
     fun mode(id: String) = modes.firstOrNull { it.id == id } ?: modes.first()
     fun preset(id: String) = presets.firstOrNull { it.id == id } ?: presets[1]
     fun place(name: String) = places.firstOrNull { it.name == name } ?: places.first()
