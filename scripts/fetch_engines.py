@@ -12,6 +12,10 @@ HyperOS fix (scripts/build_tawcroot.sh, NDK r28c; unpatched it is byte-identical
 
 Usage:  python -I scripts/fetch_engines.py [download-dir]
         bash scripts/build_tawcroot.sh <wayondroid-a45f80b-source> <ndk-28.2.13676358>
+
+Optional: bash scripts/build_vine_pulse.sh <wayondroid-a45f80b-source> <ndk> overrides
+libvine_pulse.so with NestBox's patched audio bridge (system-audio WAV recording +
+working mic uplink). See scripts/pulse/README.md.
 """
 import hashlib
 import sys
