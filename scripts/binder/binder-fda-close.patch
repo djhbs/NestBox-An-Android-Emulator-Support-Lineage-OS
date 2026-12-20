@@ -1,0 +1,166 @@
+--- a/tawcroot/src/binder.c
++++ b/tawcroot/src/binder.c
+@@ -99,6 +99,54 @@
+ 	uint8_t *alias;       /* our RW view of the buffer */
+ };
+ 
++/* Fds an fd-array object installed in a delivered buffer. The kernel
++ * closes them when userspace BC_FREE_BUFFERs that buffer
++ * (binder_transaction_buffer_release, BINDER_TYPE_FDA); libbinder never
++ * closes them itself, so without this every HIDL native_handle fence
++ * stays open for the life of the process. */
++struct pending_fd {
++	uint32_t buf;         /* buffer offset in the receive buffer */
++	int32_t  fd;
++	uint16_t binder;      /* index + 1 into g_binders; 0 = free */
++};
++
++#define MAX_PENDING_FDS 4096
++static struct pending_fd g_pending[MAX_PENDING_FDS];
++static long g_pending_owner;
++
++static void pending_reset_if_forked(void)
++{
++	long pid = tawc_getpid();
++	if (g_pending_owner == pid) return;
++	for (int i = 0; i < MAX_PENDING_FDS; i++) g_pending[i].binder = 0;
++	g_pending_owner = pid;
++}
++
++static void pending_add(int index, uint32_t buf, int fd)
++{
++	if (fd < 0) return;
++	for (int i = 0; i < MAX_PENDING_FDS; i++) {
++		if (g_pending[i].binder) continue;
++		g_pending[i].buf = buf;
++		g_pending[i].fd = fd;
++		g_pending[i].binder = (uint16_t)index;
++		return;
++	}
++}
++
++/* Close every fd-array fd of one buffer (or of a whole binder when
++ * buf is -1), the way releasing the buffer does. */
++static void pending_release(int index, long buf)
++{
++	for (int i = 0; i < MAX_PENDING_FDS; i++) {
++		if (g_pending[i].binder != index) continue;
++		if (buf >= 0 && g_pending[i].buf != (uint32_t)buf) continue;
++		int fd = g_pending[i].fd;
++		g_pending[i].binder = 0;
++		if (fd >= 0) tawc_close(fd);
++	}
++}
++
+ struct thread_slot {
+ 	int binder;           /* index + 1 into g_binders; 0 = free */
+ 	int tid;
+@@ -465,6 +513,7 @@
+ 	if (!s || !own_tables()) return;
+ 	int index = (int)(s - g_binders) + 1;
+ 	lock();
++	pending_release(index, -1);
+ 	for (int i = 0; i < MAX_THREADS; i++)
+ 		if (g_threads[i].binder == index) free_thread_locked(&g_threads[i]);
+ 	if (s->alias) tawc_munmap(s->alias, BW_BUFFER_SIZE);
+@@ -504,6 +553,7 @@
+ static long round_trip(struct thread_slot *t, int nsend, int *nfds, ucontext_t *uc)
+ {
+ 	int *fds = (int *)(t->stage + SCRATCH_FDS);
++	pending_reset_if_forked();
+ 	struct bw_msg m = { .magic = BW_MAGIC, .type = BW_GO, .nfds = (uint32_t)nsend };
+ 	long rv = send_msg(t->sock, &m, (const int *)(t->stage + SCRATCH_FDS), nsend);
+ 	if (rv) return rv;
+@@ -639,6 +689,73 @@
+ 	memcpy(stage + at, &sec, sizeof sec);
+ }
+ 
++/* Record the fds an fd-array object installed in this buffer. Only
++ * BINDER_TYPE_FDA fds are tracked: a plain BINDER_TYPE_FD is the
++ * guest's own to close (Parcel::closeFileDescriptors does it), while an
++ * fd-array's fences are cloned by the guest (native_handle_clone) and
++ * the originals are the driver's to close when the buffer is freed. */
++static void track_fd_arrays(struct binder_slot *s, const struct binder_transaction_data *tr)
++{
++	if (!s->alias || !s->map_base || tr->data.ptr.buffer < s->map_base) return;
++	uint64_t base = tr->data.ptr.buffer - s->map_base;
++	uint64_t dsz = tr->data_size, osz = tr->offsets_size;
++	if (osz % 8 || base + BW_ALIGN8(dsz) + osz > BW_BUFFER_SIZE) return;
++	const uint8_t *data = s->alias + base;
++	const uint8_t *offsets = data + BW_ALIGN8(dsz);
++	int index = (int)(s - g_binders) + 1;
++	for (uint64_t i = 0; i < osz / 8; i++) {
++		uint64_t off;
++		memcpy(&off, offsets + i * 8, 8);
++		if (off + sizeof(struct binder_fd_array_object) > dsz) continue;
++		uint32_t type;
++		memcpy(&type, data + off, 4);
++		if (type != BINDER_TYPE_FDA) continue;
++		struct binder_fd_array_object fa;
++		memcpy(&fa, data + off, sizeof fa);
++		if (fa.parent >= osz / 8 || fa.num_fds > BW_MAX_FDS) continue;
++		uint64_t poff;
++		memcpy(&poff, offsets + fa.parent * 8, 8);
++		if (poff + sizeof(struct binder_buffer_object) > dsz) continue;
++		struct binder_buffer_object bo;
++		memcpy(&bo, data + poff, sizeof bo);
++		if (bo.hdr.type != BINDER_TYPE_PTR || bo.buffer < s->map_base) continue;
++		if (fa.parent_offset > bo.length ||
++		    (bo.length - fa.parent_offset) / 4 < fa.num_fds) continue;
++		uint64_t pb = bo.buffer - s->map_base;
++		if (pb + fa.parent_offset + fa.num_fds * 4 > BW_BUFFER_SIZE) continue;
++		for (uint64_t k = 0; k < fa.num_fds; k++) {
++			uint32_t fd;
++			memcpy(&fd, s->alias + pb + fa.parent_offset + k * 4, 4);
++			pending_add(index, (uint32_t)base, (int)fd);
++		}
++	}
++}
++
++/* Walk the BR stream we are about to hand the guest. */
++static void track_reply_fds(struct binder_slot *s, const uint8_t *br, uint64_t read_len)
++{
++	for (uint64_t at = 0; read_len - at >= 4;) {
++		uint32_t cmd;
++		memcpy(&cmd, br + at, 4);
++		uint64_t len = _IOC_SIZE(cmd);
++		if (read_len - at - 4 < len) break;
++		if (cmd == BR_TRANSACTION || cmd == BR_REPLY || cmd == BR_TRANSACTION_SEC_CTX) {
++			struct binder_transaction_data tr;
++			memcpy(&tr, br + at + 4, len < sizeof tr ? len : sizeof tr);
++			track_fd_arrays(s, &tr);
++		}
++		at += 4 + len;
++	}
++}
++
++/* BC_FREE_BUFFER: the kernel's binder_transaction_buffer_release closes
++ * the buffer's fd-array fds here. */
++static void release_buffer_fds(struct binder_slot *s, uint64_t addr)
++{
++	if (!s->map_base || addr < s->map_base) return;
++	pending_release((int)(s - g_binders) + 1, (long)(addr - s->map_base));
++}
++
+ static long write_read(struct binder_slot *s, struct thread_slot *t, long arg, ucontext_t *uc)
+ {
+ 	struct binder_write_read bwr;
+@@ -669,6 +786,10 @@
+ 			memcpy(&tsg, bc + at + 4, len < sizeof tsg ? len : sizeof tsg);
+ 			uint64_t sg_limit = (cmd == BC_TRANSACTION_SG || cmd == BC_REPLY_SG) ? tsg.buffers_size : 0;
+ 			stage_transaction(stage, &pos, &tsg.transaction_data, sg_limit, &nsend);
++		} else if (cmd == BC_FREE_BUFFER && len >= 8) {
++			uint64_t addr;
++			memcpy(&addr, bc + at + 4, 8);
++			release_buffer_fds(s, addr);
+ 		}
+ 		at += 4 + len;
+ 	}
+@@ -688,6 +809,7 @@
+ 		uint32_t fd = (uint32_t)fds[fx[i].fd_index];
+ 		memcpy(s->alias + fx[i].offset, &fd, 4);
+ 	}
++	if (r->nfixups) track_reply_fds(s, br, r->read_len);
+ 	long status = r->status;
+ 	uint64_t read_len = r->read_len <= rq->read_size ? r->read_len : 0;
+ 	if (read_len && tawc_copy_to_guest((void *)(uintptr_t)(bwr.read_buffer + bwr.read_consumed), br, read_len))
