@@ -1,0 +1,137 @@
+﻿Reclaim a disconnected client's GPU resources.
+
+Wayondroid's kumquat server keeps every resource in one global map and
+only frees it when the guest sends CTX_DETACH_RESOURCE. A guest process
+killed with SIGKILL never sends it, so its color buffers, blob dmabufs
+and gfxstream context stay alive in the host forever. With vine_lmkd
+killing apps every second this leaks until vkAllocateMemory fails and
+gfxstream aborts the whole VM (GFXSTREAM_FATAL / SIGABRT).
+
+Track which contexts belong to a connection, and on EOF/error/HUP
+detach + unref every resource that no live context still needs, then
+destroy the contexts. Applies on top of Wayondroid patches 01-07.
+
+diff --git a/kumquat/server/src/kumquat_gpu/mod.rs b/kumquat/server/src/kumquat_gpu/mod.rs
+index 731e7ca..7c2d666 100644
+--- a/kumquat/server/src/kumquat_gpu/mod.rs
++++ b/kumquat/server/src/kumquat_gpu/mod.rs
+@@ -68,6 +68,7 @@ pub type KumquatGpuResult<T> = std::result::Result<T, KumquatGpuError>;
+ 
+ pub struct KumquatGpuConnection {
+     stream: KumquatStream,
++    contexts: Set<u32>,
+ }
+ 
+ pub struct KumquatGpuResource {
+@@ -142,15 +143,72 @@ impl KumquatGpu {
+         self.id_allocator += 1;
+         self.id_allocator
+     }
++
++    /// Reclaim everything a disconnected client owned.
++    ///
++    /// A guest killed with SIGKILL never sends CTX_DETACH_RESOURCE, so
++    /// without this its resources stay in `self.resources` forever and the
++    /// host's graphics memory only ever grows.
++    pub fn drop_connection(&mut self, contexts: &Set<u32>) {
++        let mut freed = 0usize;
++        let touched: Vec<u32> = self
++            .resources
++            .iter()
++            .filter(|(_, resource)| {
++                resource
++                    .attached_contexts
++                    .intersection(contexts)
++                    .next()
++                    .is_some()
++            })
++            .map(|(&resource_id, _)| resource_id)
++            .collect();
++
++        for resource_id in touched {
++            let Some(resource) = self.resources.get_mut(&resource_id) else {
++                continue;
++            };
++            for &ctx_id in contexts {
++                resource.attached_contexts.remove(&ctx_id);
++            }
++            if !resource.attached_contexts.is_empty() {
++                continue;
++            }
++            let Some(resource) = self.resources.remove(&resource_id) else {
++                continue;
++            };
++            if resource.mapping.is_some() {
++                let _ = self.rutabaga.detach_backing(resource_id);
++            }
++            let _ = self.rutabaga.unref_resource(resource_id);
++            freed += 1;
++        }
++
++        for &ctx_id in contexts {
++            let _ = self.rutabaga.destroy_context(ctx_id);
++        }
++
++        eprintln!(
++            "kumquat: reclaimed connection (contexts={}, freed={}, resources_left={})",
++            contexts.len(),
++            freed,
++            self.resources.len()
++        );
++    }
+ }
+ 
+ impl KumquatGpuConnection {
+     pub fn new(connection: Tube) -> KumquatGpuConnection {
+         KumquatGpuConnection {
+             stream: KumquatStream::new(connection),
++            contexts: Default::default(),
+         }
+     }
+ 
++    pub fn contexts(&self) -> &Set<u32> {
++        &self.contexts
++    }
++
+     pub fn process_command(&mut self, kumquat_gpu: &mut KumquatGpu) -> KumquatGpuResult<bool> {
+         let mut hung_up = false;
+         let protocols = self.stream.read()?;
+@@ -208,6 +266,7 @@ impl KumquatGpuConnection {
+                         cmd.context_init,
+                         context_name.as_deref(),
+                     )?;
++                    self.contexts.insert(context_id);
+ 
+                     let resp = kumquat_gpu_protocol_ctrl_hdr {
+                         type_: KUMQUAT_GPU_PROTOCOL_RESP_CONTEXT_CREATE,
+@@ -218,11 +277,16 @@ impl KumquatGpuConnection {
+                 }
+                 KumquatGpuProtocol::CtxDestroy(ctx_id) => {
+                     kumquat_gpu.rutabaga.destroy_context(ctx_id)?;
++                    self.contexts.remove(&ctx_id);
+                 }
+                 KumquatGpuProtocol::CtxAttachResource(cmd) => {
+                     kumquat_gpu
+                         .rutabaga
+                         .context_attach_resource(cmd.ctx_id, cmd.resource_id)?;
++
++                    if let Some(resource) = kumquat_gpu.resources.get_mut(&cmd.resource_id) {
++                        resource.attached_contexts.insert(cmd.ctx_id);
++                    }
+                 }
+                 KumquatGpuProtocol::CtxDetachResource(cmd) => {
+                     kumquat_gpu
+diff --git a/kumquat/server/src/kumquat.rs b/kumquat/server/src/kumquat.rs
+index ca03272..9089f29 100644
+--- a/kumquat/server/src/kumquat.rs
++++ b/kumquat/server/src/kumquat.rs
+@@ -265,6 +265,9 @@ impl Kumquat {
+                             }
+ 
+                             if hung_up {
++                                if let Some(ref mut kumquat_gpu) = self.kumquat_gpu_opt {
++                                    kumquat_gpu.drop_connection(gpu_conn.contexts());
++                                }
+                                 self.wait_ctx.delete(gpu_conn.as_borrowed_descriptor())?;
+                                 o.remove_entry();
+                             }
