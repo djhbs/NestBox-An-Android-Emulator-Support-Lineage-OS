@@ -1,4 +1,4 @@
-﻿Reclaim a disconnected client's GPU resources.
+Reclaim a disconnected client's GPU resources.
 
 Wayondroid's kumquat server keeps every resource in one global map and
 only frees it when the guest sends CTX_DETACH_RESOURCE. A guest process
@@ -12,10 +12,18 @@ detach + unref every resource that no live context still needs, then
 destroy the contexts. Applies on top of Wayondroid patches 01-07.
 
 diff --git a/kumquat/server/src/kumquat_gpu/mod.rs b/kumquat/server/src/kumquat_gpu/mod.rs
-index 731e7ca..7c2d666 100644
+index 731e7ca..d1556a6 100644
 --- a/kumquat/server/src/kumquat_gpu/mod.rs
 +++ b/kumquat/server/src/kumquat_gpu/mod.rs
-@@ -68,6 +68,7 @@ pub type KumquatGpuResult<T> = std::result::Result<T, KumquatGpuError>;
+@@ -28,6 +28,7 @@ use rutabaga_gfx::ResourceCreate3D;
+ use rutabaga_gfx::ResourceCreateBlob;
+ use rutabaga_gfx::Rutabaga;
+ use rutabaga_gfx::RutabagaBuilder;
++use rutabaga_gfx::RutabagaDebugHandler;
+ use rutabaga_gfx::RutabagaError;
+ use rutabaga_gfx::RutabagaFence;
+ use rutabaga_gfx::RutabagaFenceHandler;
+@@ -68,6 +69,7 @@ pub type KumquatGpuResult<T> = std::result::Result<T, KumquatGpuError>;
  
  pub struct KumquatGpuConnection {
      stream: KumquatStream,
@@ -23,7 +31,45 @@ index 731e7ca..7c2d666 100644
  }
  
  pub struct KumquatGpuResource {
-@@ -142,15 +143,72 @@ impl KumquatGpu {
+@@ -123,11 +125,37 @@ impl KumquatGpu {
+             Some(renderer_features)
+         };
+ 
++        if std::env::var_os("VINE_GPU_VERBOSE").is_some() {
++            std::env::set_var("GFXSTREAM_LOG_LEVEL", "verbose");
++        }
++        let debug_handler_opt = Some(RutabagaDebugHandler::new(|debug| {
++            let message = unsafe { std::ffi::CStr::from_ptr(debug.message) };
++            let text = message.to_string_lossy();
++            const KEEP: [&str; 12] = [
++                "failed",
++                "Failed",
++                "Cannot",
++                "unable",
++                "ColorBuffer",
++                "memory type",
++                "supportsDmaBuf",
++                "externalMemoryMode",
++                "allocExternalMemory",
++                "Memory [size",
++                "maxMemoryAllocation",
++                "Ahb",
++            ];
++            if KEEP.iter().any(|needle| text.contains(needle)) {
++                eprintln!("vine_kumquat: gfxstream[{}] {}", debug.debug_type, text);
++            }
++        }));
++
+         let rutabaga = RutabagaBuilder::new(capset_mask, fence_handler)
+             .set_use_external_blob(true)
+             .set_use_egl(true)
+             .set_wsi(RutabagaWsi::Surfaceless)
+             .set_renderer_features(renderer_features_opt)
++            .set_debug_handler(debug_handler_opt)
+             .build()?;
+ 
+         Ok(KumquatGpu {
+@@ -142,15 +170,72 @@ impl KumquatGpu {
          self.id_allocator += 1;
          self.id_allocator
      }
@@ -96,7 +142,7 @@ index 731e7ca..7c2d666 100644
      pub fn process_command(&mut self, kumquat_gpu: &mut KumquatGpu) -> KumquatGpuResult<bool> {
          let mut hung_up = false;
          let protocols = self.stream.read()?;
-@@ -208,6 +266,7 @@ impl KumquatGpuConnection {
+@@ -208,6 +293,7 @@ impl KumquatGpuConnection {
                          cmd.context_init,
                          context_name.as_deref(),
                      )?;
@@ -104,7 +150,7 @@ index 731e7ca..7c2d666 100644
  
                      let resp = kumquat_gpu_protocol_ctrl_hdr {
                          type_: KUMQUAT_GPU_PROTOCOL_RESP_CONTEXT_CREATE,
-@@ -218,11 +277,16 @@ impl KumquatGpuConnection {
+@@ -218,11 +304,16 @@ impl KumquatGpuConnection {
                  }
                  KumquatGpuProtocol::CtxDestroy(ctx_id) => {
                      kumquat_gpu.rutabaga.destroy_context(ctx_id)?;
