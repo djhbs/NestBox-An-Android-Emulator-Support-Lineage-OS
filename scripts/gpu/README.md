@@ -106,14 +106,26 @@ symbol set has to match exactly (`stream_renderer_*` plus
   inodes. A two-minute continuous run moved `270 → 276 → 282` inodes and then
   stayed at 282. Stopping the VM returned kumquat to `204 inodes / 74.5 MB`.
 - The final build measured a `208 inode / 76.1 MB` baseline, `202 inodes /
-  77.2 MB` after two Hello cycles, and `200 inodes / 73.2 MB` after starting
-  Huaxuan. No new `GFXSTREAM_FATAL` or SIGABRT (134) occurred and kumquat stayed
-  alive. The temporary counters used for that measurement are not included in
-  the committed patches.
+  77.2 MB` after two Hello cycles, and `200 inodes / 73.2 MB` after the first
+  Huaxuan cycle. No new `GFXSTREAM_FATAL` or SIGABRT (134) occurred and kumquat
+  stayed alive. The temporary counters used for that measurement are not
+  included in the committed patches.
+- A longer diagnostic run separated the remaining lifetimes. After 12 repeated
+  Huaxuan launch/`force-stop` cycles, blob resources stopped growing at 73 and
+  tracked AHB exports stopped at 62 from cycle 6 onward. Every Huaxuan GPU
+  connection reclaimed all resources it created (`leaked_by_creator=0`).
+- The only monotonic growth in that forced-stop test was `gralloc` resources
+  held through guest lifetime sockets (about two resources and four small
+  dmabuf inodes per cycle, with total size nearly unchanged). Those belong to a
+  persistent guest graphics service, not to the guest Vulkan memory blob path
+  fixed above.
 
 ## Not fixed here (separate, pre-existing)
 
 The guest's gralloc buffers are freed when every guest copy of their lifetime
 socket is closed. Some buffers (notably full-screen 720x1600x4 ≈ 4.7 MiB ones)
 stay referenced by the guest's compositor across app restarts, so the host keeps
-them. That is guest-side lifetime management, not host reclamation.
+them. Repeated artificial `force-stop` cycles can also leave small gralloc
+resources referenced by a persistent guest service. That is guest-side lifetime
+management, not host resource-map or AHB reclamation; the host cannot free these
+buffers without violating the gralloc lifetime contract.

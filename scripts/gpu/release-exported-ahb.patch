@@ -7,11 +7,13 @@ VkEmulation releases itself.
 
 Pass the resource id through the export callback so kumquat can distinguish the
 two cases, track only pure blob exports, and release each tracked AHB when the
-resource reaches zero contexts. Applies after reclaim-on-disconnect.patch and
+resource reaches zero contexts. Expected ColorBuffer-not-found results from the
+lookup probe are suppressed from the gfxstream debug log to avoid per-blob log
+spam. Applies after reclaim-on-disconnect.patch and
 wayondroid-kumquat-main.patch.
 
 diff --git a/kumquat/server/src/kumquat_gpu/mod.rs b/kumquat/server/src/kumquat_gpu/mod.rs
-index d1556a6..153aa67 100644
+index d1556a6..7061a19 100644
 --- a/kumquat/server/src/kumquat_gpu/mod.rs
 +++ b/kumquat/server/src/kumquat_gpu/mod.rs
 @@ -5,6 +5,7 @@
@@ -67,7 +69,17 @@ index d1556a6..153aa67 100644
  }
  
  pub struct FenceData {
-@@ -171,12 +203,7 @@ impl KumquatGpu {
+@@ -145,7 +177,8 @@ impl KumquatGpu {
+                 "maxMemoryAllocation",
+                 "Ahb",
+             ];
+-            if KEEP.iter().any(|needle| text.contains(needle)) {
++            let expected_ahb_probe = text.contains("exportColorBuffer returned nullopt");
++            if !expected_ahb_probe && KEEP.iter().any(|needle| text.contains(needle)) {
+                 eprintln!("vine_kumquat: gfxstream[{}] {}", debug.debug_type, text);
+             }
+         }));
+@@ -171,12 +204,7 @@ impl KumquatGpu {
          self.id_allocator
      }
  
@@ -81,7 +93,7 @@ index d1556a6..153aa67 100644
          let mut freed = 0usize;
          let touched: Vec<u32> = self
              .resources
-@@ -192,10 +219,22 @@ impl KumquatGpu {
+@@ -192,10 +220,22 @@ impl KumquatGpu {
              .collect();
  
          for resource_id in touched {
@@ -105,7 +117,7 @@ index d1556a6..153aa67 100644
                  resource.attached_contexts.remove(&ctx_id);
              }
              if !resource.attached_contexts.is_empty() {
-@@ -208,8 +247,34 @@ impl KumquatGpu {
+@@ -208,8 +248,34 @@ impl KumquatGpu {
                  let _ = self.rutabaga.detach_backing(resource_id);
              }
              let _ = self.rutabaga.unref_resource(resource_id);
@@ -140,7 +152,7 @@ index d1556a6..153aa67 100644
  
          for &ctx_id in contexts {
              let _ = self.rutabaga.destroy_context(ctx_id);
-@@ -303,7 +368,7 @@ impl KumquatGpuConnection {
+@@ -303,7 +369,7 @@ impl KumquatGpuConnection {
                      self.stream.write(KumquatGpuProtocolWrite::Cmd(resp))?;
                  }
                  KumquatGpuProtocol::CtxDestroy(ctx_id) => {
@@ -149,7 +161,7 @@ index d1556a6..153aa67 100644
                      self.contexts.remove(&ctx_id);
                  }
                  KumquatGpuProtocol::CtxAttachResource(cmd) => {
-@@ -332,6 +397,7 @@ impl KumquatGpuConnection {
+@@ -332,6 +398,7 @@ impl KumquatGpuConnection {
                          }
  
                          kumquat_gpu.rutabaga.unref_resource(cmd.resource_id)?;
@@ -157,7 +169,7 @@ index d1556a6..153aa67 100644
                      } else {
                          kumquat_gpu.resources.insert(cmd.resource_id, resource);
                      }
-@@ -379,8 +445,9 @@ impl KumquatGpuConnection {
+@@ -379,8 +446,9 @@ impl KumquatGpuConnection {
                      kumquat_gpu.resources.insert(
                          resource_id,
                          KumquatGpuResource {
@@ -168,7 +180,7 @@ index d1556a6..153aa67 100644
                          },
                      );
  
-@@ -532,6 +599,7 @@ impl KumquatGpuConnection {
+@@ -532,6 +600,7 @@ impl KumquatGpuConnection {
                          KumquatGpuResource {
                              attached_contexts: Set::from([cmd.ctx_id]),
                              mapping: None,
@@ -176,7 +188,7 @@ index d1556a6..153aa67 100644
                          },
                      );
  
-@@ -651,6 +719,7 @@ impl KumquatGpu {
+@@ -651,6 +720,7 @@ impl KumquatGpu {
              KumquatGpuResource {
                  attached_contexts: Default::default(),
                  mapping: Some(mapping),
@@ -184,7 +196,7 @@ index d1556a6..153aa67 100644
              },
          );
          Ok((resource_id, descriptor))
-@@ -662,6 +731,7 @@ impl KumquatGpu {
+@@ -662,6 +732,7 @@ impl KumquatGpu {
                  let _ = self.rutabaga.detach_backing(resource_id);
              }
              let _ = self.rutabaga.unref_resource(resource_id);
