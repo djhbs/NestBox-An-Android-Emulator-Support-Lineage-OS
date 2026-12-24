@@ -1,0 +1,282 @@
+Release gfxstream-exported AHB references when blob resources are destroyed.
+
+Guest Vulkan memory blobs receive an AHardwareBuffer reference from
+vkGetMemoryAndroidHardwareBufferANDROID that gfxstream never releases.
+ColorBuffer-backed blobs instead return the ColorBuffer's own AHB, which
+VkEmulation releases itself.
+
+Pass the resource id through the export callback so kumquat can distinguish the
+two cases, track only pure blob exports, and release each tracked AHB when the
+resource reaches zero contexts. Applies after reclaim-on-disconnect.patch and
+wayondroid-kumquat-main.patch.
+
+diff --git a/kumquat/server/src/kumquat_gpu/mod.rs b/kumquat/server/src/kumquat_gpu/mod.rs
+index d1556a6..153aa67 100644
+--- a/kumquat/server/src/kumquat_gpu/mod.rs
++++ b/kumquat/server/src/kumquat_gpu/mod.rs
+@@ -5,6 +5,7 @@
+ use std::collections::btree_map::Entry;
+ use std::collections::BTreeMap as Map;
+ use std::collections::BTreeSet as Set;
++use std::collections::HashMap;
+ use std::os::raw::c_void;
+ use std::path::Path;
+ use std::sync::Arc;
+@@ -43,6 +44,36 @@ use thiserror::Error;
+ 
+ const SNAPSHOT_DIR: &str = "/tmp/";
+ 
++// AHardwareBuffers returned by gfxstream for guest Vulkan memory blobs carry a
++// reference created by vkGetMemoryAndroidHardwareBufferANDROID that gfxstream
++// never releases. Track them per resource and drop the reference once the blob
++// resource has been destroyed.
++static EXPORTED_AHBS: Mutex<Option<HashMap<u32, i64>>> = Mutex::new(None);
++
++pub fn track_exported_ahb(resource_id: u32, ahb: i64) {
++    if let Ok(mut guard) = EXPORTED_AHBS.lock() {
++        guard.get_or_insert_with(HashMap::new).insert(resource_id, ahb);
++    }
++}
++
++fn release_exported_ahb(resource_id: u32, kind: &str) {
++    if kind != "blob" {
++        return;
++    }
++    let ahb = EXPORTED_AHBS
++        .lock()
++        .ok()
++        .and_then(|mut guard| guard.as_mut().and_then(|map| map.remove(&resource_id)));
++    if let Some(ahb) = ahb {
++        unsafe { AHardwareBuffer_release(ahb as *mut c_void) };
++    }
++}
++
++#[link(name = "nativewindow")]
++extern "C" {
++    fn AHardwareBuffer_release(buffer: *mut c_void);
++}
++
+ #[sorted]
+ #[non_exhaustive]
+ #[derive(Error, Debug)]
+@@ -75,6 +106,7 @@ pub struct KumquatGpuConnection {
+ pub struct KumquatGpuResource {
+     attached_contexts: Set<u32>,
+     mapping: Option<MemoryMapping>,
++    kind: &'static str,
+ }
+ 
+ pub struct FenceData {
+@@ -171,12 +203,7 @@ impl KumquatGpu {
+         self.id_allocator
+     }
+ 
+-    /// Reclaim everything a disconnected client owned.
+-    ///
+-    /// A guest killed with SIGKILL never sends CTX_DETACH_RESOURCE, so
+-    /// without this its resources stay in `self.resources` forever and the
+-    /// host's graphics memory only ever grows.
+-    pub fn drop_connection(&mut self, contexts: &Set<u32>) {
++    fn release_resources(&mut self, contexts: &Set<u32>) -> usize {
+         let mut freed = 0usize;
+         let touched: Vec<u32> = self
+             .resources
+@@ -192,10 +219,22 @@ impl KumquatGpu {
+             .collect();
+ 
+         for resource_id in touched {
++            let Some(resource) = self.resources.get(&resource_id) else {
++                continue;
++            };
++            let detached: Vec<u32> = resource
++                .attached_contexts
++                .intersection(contexts)
++                .copied()
++                .collect();
++            for ctx_id in detached {
++                let _ = self.rutabaga.context_detach_resource(ctx_id, resource_id);
++            }
++
+             let Some(resource) = self.resources.get_mut(&resource_id) else {
+                 continue;
+             };
+-            for &ctx_id in contexts {
++            for ctx_id in contexts {
+                 resource.attached_contexts.remove(&ctx_id);
+             }
+             if !resource.attached_contexts.is_empty() {
+@@ -208,8 +247,34 @@ impl KumquatGpu {
+                 let _ = self.rutabaga.detach_backing(resource_id);
+             }
+             let _ = self.rutabaga.unref_resource(resource_id);
++            release_exported_ahb(resource_id, resource.kind);
+             freed += 1;
+         }
++        freed
++    }
++
++    /// Reclaim resources that are still attached when a context is destroyed.
++    pub fn drop_context(&mut self, ctx_id: u32) -> KumquatGpuResult<()> {
++        let mut contexts = Set::new();
++        contexts.insert(ctx_id);
++        let freed = self.release_resources(&contexts);
++        self.rutabaga.destroy_context(ctx_id)?;
++        eprintln!(
++            "kumquat: reclaimed context (ctx={}, freed={}, resources_left={})",
++            ctx_id,
++            freed,
++            self.resources.len()
++        );
++        Ok(())
++    }
++
++    /// Reclaim everything a disconnected client owned.
++    ///
++    /// A guest killed with SIGKILL never sends CTX_DETACH_RESOURCE, so
++    /// without this its resources stay in `self.resources` forever and the
++    /// host's graphics memory only ever grows.
++    pub fn drop_connection(&mut self, contexts: &Set<u32>) {
++        let freed = self.release_resources(contexts);
+ 
+         for &ctx_id in contexts {
+             let _ = self.rutabaga.destroy_context(ctx_id);
+@@ -303,7 +368,7 @@ impl KumquatGpuConnection {
+                     self.stream.write(KumquatGpuProtocolWrite::Cmd(resp))?;
+                 }
+                 KumquatGpuProtocol::CtxDestroy(ctx_id) => {
+-                    kumquat_gpu.rutabaga.destroy_context(ctx_id)?;
++                    kumquat_gpu.drop_context(ctx_id)?;
+                     self.contexts.remove(&ctx_id);
+                 }
+                 KumquatGpuProtocol::CtxAttachResource(cmd) => {
+@@ -332,6 +397,7 @@ impl KumquatGpuConnection {
+                         }
+ 
+                         kumquat_gpu.rutabaga.unref_resource(cmd.resource_id)?;
++                        release_exported_ahb(cmd.resource_id, resource.kind);
+                     } else {
+                         kumquat_gpu.resources.insert(cmd.resource_id, resource);
+                     }
+@@ -379,8 +445,9 @@ impl KumquatGpuConnection {
+                     kumquat_gpu.resources.insert(
+                         resource_id,
+                         KumquatGpuResource {
+-                            attached_contexts: Default::default(),
++                            attached_contexts: Set::from([cmd.ctx_id]),
+                             mapping: Some(mapping),
++                            kind: "3d",
+                         },
+                     );
+ 
+@@ -532,6 +599,7 @@ impl KumquatGpuConnection {
+                         KumquatGpuResource {
+                             attached_contexts: Set::from([cmd.ctx_id]),
+                             mapping: None,
++                            kind: "blob",
+                         },
+                     );
+ 
+@@ -651,6 +719,7 @@ impl KumquatGpu {
+             KumquatGpuResource {
+                 attached_contexts: Default::default(),
+                 mapping: Some(mapping),
++                kind: "gralloc",
+             },
+         );
+         Ok((resource_id, descriptor))
+@@ -662,6 +731,7 @@ impl KumquatGpu {
+                 let _ = self.rutabaga.detach_backing(resource_id);
+             }
+             let _ = self.rutabaga.unref_resource(resource_id);
++            release_exported_ahb(resource_id, resource.kind);
+         }
+     }
+ 
+diff --git a/kumquat/server/src/main.rs b/kumquat/server/src/main.rs
+index e44171c..929e50e 100644
+--- a/kumquat/server/src/main.rs
++++ b/kumquat/server/src/main.rs
+@@ -52,8 +52,16 @@ fn get_native_handle() -> Option<GetNativeHandle> {
+     (!sym.is_null()).then(|| unsafe { std::mem::transmute::<*mut libc::c_void, GetNativeHandle>(sym) })
+ }
+ 
++fn release_ahb(ptr: *mut libc::c_void) {
++    let sym = nativewindow(c"AHardwareBuffer_release");
++    if !sym.is_null() {
++        let release: Release = unsafe { std::mem::transmute(sym) };
++        unsafe { release(ptr) };
++    }
++}
++
+ /// Host-visible memory is an AHB; the guest maps its gralloc dmabuf.
+-fn ahb_export(ahb: i64) -> Result<i32, ()> {
++fn ahb_export(ahb: i64, resource_id: u32) -> Result<i32, ()> {
+     let get = get_native_handle().ok_or(())?;
+     let nh = unsafe { get(ahb as *const libc::c_void) };
+     if nh.is_null() || unsafe { (*nh).num_fds } < 1 {
+@@ -61,7 +69,21 @@ fn ahb_export(ahb: i64) -> Result<i32, ()> {
+     }
+     let fd = unsafe { *(*nh).data.as_ptr() };
+     let dup = unsafe { libc::dup(fd) };
+-    if dup < 0 { Err(()) } else { Ok(dup) }
++    if dup < 0 {
++        return Err(());
++    }
++
++    // ColorBuffer-backed blobs hand back the ColorBuffer's own AHB, which
++    // VkEmulation releases in freeExternalMemoryLocked. Guest Vulkan memory
++    // blobs carry a reference from vkGetMemoryAndroidHardwareBufferANDROID
++    // that nobody in gfxstream drops; remember it for the blob's teardown.
++    let color_buffer_ahb = unsafe { tawc_gfxstream_lookup_ahb(resource_id) };
++    if !color_buffer_ahb.is_null() {
++        release_ahb(color_buffer_ahb);
++    } else {
++        kumquat_virtio::kumquat_gpu::track_exported_ahb(resource_id, ahb);
++    }
++    Ok(dup)
+ }
+ 
+ /// Answers one app connection on the AHB socket until it closes
+diff --git a/src/gfxstream.rs b/src/gfxstream.rs
+index 36f93bc..5bb29b2 100644
+--- a/src/gfxstream.rs
++++ b/src/gfxstream.rs
+@@ -73,10 +73,16 @@ use crate::snapshot::RutabagaSnapshotWriter;
+ /// Embedder hook for the PLATFORM_AHB branch of `Gfxstream::export_blob`.
+ ///
+ /// Input is `stream_renderer_handle.os_handle` for a PLATFORM_AHB result,
+-/// i.e. an `AHardwareBuffer*` cast to `i64` (the gfxstream renderer's own
+-/// in-process pointer; the AHB's refcount is still owned by the gfxstream
+-/// side at call time — embedders that want it to outlive the gfxstream
+-/// resource must take their own ref via `AHardwareBuffer_acquire`).
++/// i.e. an `AHardwareBuffer*` cast to `i64`, plus the gfxstream resource id
++/// the export came from. Two different AHB ownership cases reach this hook:
++///
++/// - ColorBuffer-backed blobs: the AHB belongs to the ColorBuffer and is
++///   released by `VkEmulation::freeExternalMemoryLocked` when the buffer is
++///   destroyed. The hook must not drop that reference.
++/// - Guest Vulkan memory blobs: the AHB reference comes from
++///   `vkGetMemoryAndroidHardwareBufferANDROID` and gfxstream never releases
++///   it. The hook must arrange for that one reference to be dropped once the
++///   blob resource is destroyed.
+ ///
+ /// Return is a raw fd that the rutabaga server will ship to the kumquat
+ /// client via SCM_RIGHTS. The wrapper turns it into a `MesaHandle` of
+@@ -87,7 +93,7 @@ use crate::snapshot::RutabagaSnapshotWriter;
+ /// `Err(())` becomes `RutabagaError::InvalidResourceId` to the caller —
+ /// matches the upstream "we have an AHB we can't ship over IPC" failure
+ /// mode rutabaga returns on systems with no nativewindow shim.
+-pub type AhbExportFn = fn(ahb_os_handle: i64) -> Result<i32, ()>;
++pub type AhbExportFn = fn(ahb_os_handle: i64, resource_id: u32) -> Result<i32, ()>;
+ 
+ static AHB_EXPORT_CB: OnceLock<AhbExportFn> = OnceLock::new();
+ 
+@@ -565,7 +571,7 @@ impl Gfxstream {
+             let cb = AHB_EXPORT_CB
+                 .get()
+                 .ok_or(RutabagaError::InvalidResourceId)?;
+-            let raw_fd = cb(stream_handle.os_handle)
++            let raw_fd = cb(stream_handle.os_handle, resource_id)
+                 .map_err(|_| RutabagaError::InvalidResourceId)?;
+             // SAFETY: the callback contract is that the returned fd is a
+             // valid open fd whose ownership transfers to us.

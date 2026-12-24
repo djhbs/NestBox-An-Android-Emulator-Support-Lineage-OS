@@ -11,6 +11,9 @@
 # failure -> "Failed to create ColorBuffer" -> GFXSTREAM_FATAL -> the whole VM
 # dies with SIGABRT after a while ("GPU SERVER error").
 #
+# The follow-up AHB fix releases the references returned by gfxstream for guest
+# Vulkan memory blobs while preserving the ColorBuffer-owned references.
+#
 # Usage: scripts/build_vine_kumquat.sh <rutabaga-checkout> <ndk-dir> <gfxstream-lib-dir>
 #   rutabaga: https://github.com/magma-gpu/rutabaga_gfx at 2f0c6a5 (deps.list pin)
 #   gfxstream-lib-dir: directory holding libgfxstream_backend.so to link against
@@ -27,9 +30,13 @@ BIN="$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin"
 [ -d "$BIN" ] || BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
 WORK="$HERE/../build/vine_kumquat-src"
-mkdir -p "$WORK"
-if [ ! -d "$WORK/.git" ]; then
-  git -C "$RUTABAGA" worktree add --detach "$WORK" 2f0c6a55fd36e61b22a1b3679f69d4273c056602
+PIN=2f0c6a55fd36e61b22a1b3679f69d4273c056602
+mkdir -p "$(dirname "$WORK")"
+if [ ! -e "$WORK/.git" ]; then
+  git -C "$RUTABAGA" worktree add --detach "$WORK" "$PIN"
+else
+  git -C "$WORK" checkout --detach --force "$PIN"
+  git -C "$WORK" clean -fdx
 fi
 
 # Wayondroid's own patches first (order matters: 07 depends on 01-06), then ours.
@@ -37,13 +44,15 @@ for patch in "$RUTABAGA"/../rutabaga-patches/rutabaga_gfx/*.patch; do
   git -C "$WORK" apply "$patch"
 done
 git -C "$WORK" apply "$HERE/gpu/reclaim-on-disconnect.patch"
+git -C "$WORK" apply "$HERE/gpu/wayondroid-kumquat-main.patch"
+git -C "$WORK" apply "$HERE/gpu/release-exported-ahb.patch"
 
 # Upstream builds kumquat as a workspace binary; the shipped engine is a PIE
 # executable named libvine_kumquat.so. Build it through a standalone crate that
 # depends on the patched server library (patch 03 exposes it as a lib).
 CRATE="$HERE/../build/vine_kumquat-crate"
 mkdir -p "$CRATE/src"
-cp -f "$RUTABAGA/kumquat/server/src/main.rs" "$CRATE/src/main.rs"
+cp -f "$WORK/kumquat/server/src/main.rs" "$CRATE/src/main.rs"
 cat > "$CRATE/Cargo.toml" <<EOF
 [package]
 name = "vine_kumquat"
